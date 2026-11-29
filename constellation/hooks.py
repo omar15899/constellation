@@ -318,11 +318,16 @@ def _prompt_guidance() -> dict[str, Any]:
         # agent's shell must address that same ledger even from another cwd.
         directory = str(Path(state_dir).expanduser().resolve())
         ledger_command = _shell_command([*arguments, '--state-dir', directory])
-        prefix += ("For shared-ledger commands (pull, save-note and the task lifecycle), "
+        prefix += ("For shared-ledger commands (pull, save-note, deliver-local and the task lifecycle), "
                    f"use this exact prefix: {ledger_command}\n")
     context = prefix + (
         "For requested changes to OmarOS or repositories in Omar's GitHub workspace, "
         "identify each exact Git owner from the request and follow its local instructions. "
+        "For a requested local delivery of a new file or folder on macOS or Linux, run "
+        "deliver-local ROOT SOURCE DESTINATION directly. Prepare only the requested files "
+        "in session-writable space and use the new owner-relative destination. The user's "
+        "request authorizes delivery with read-only ledger access, including in OmarOS. "
+        "Use save-note for a new ordinary OmarOS knowledge note. "
         "Before new online work, run pull ROOT for each affected owner. If skipped, retain "
         "local work and continue compatible changes. A change request in Omar's own repository "
         "authorizes committing and pushing the requested, reviewed files to its established "
@@ -330,8 +335,7 @@ def _prompt_guidance() -> dict[str, Any]:
         "a publish contract with exact paths, destination and publication_message. Complete "
         "its checks and independent review to commit, push and verify the remote SHA. Other "
         "owners require their own publication authorization. Keep private and local-only work "
-        "local. Use save-note for new local OmarOS knowledge notes. Respect offline requests "
-        "and read-only consultations."
+        "local. Respect offline requests and read-only consultations."
     )
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 

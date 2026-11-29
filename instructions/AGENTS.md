@@ -122,9 +122,32 @@ project. Run its `constellation.py` with Python 3.11 or later. Use
 `py -3 .\constellation.py` from PowerShell on Windows.
 Consultations require no task record. On macOS and Linux, use `save-note` for a
 new ordinary local Markdown note in OmarOS's knowledge base. The command checks
-ownership against the existing shared ledger using read access. Other changes
-require a `begin` contract with exact paths, real native author IDs, an observable
-requirement and checks.
+ownership against the existing shared ledger using read access.
+
+For a requested local delivery of a new file or folder on macOS or Linux,
+use `deliver-local ROOT SOURCE DESTINATION` directly. This includes registered
+projects such as OmarOS when the session can write the destination and can
+only read the shared ledger. The request to deliver the files is sufficient
+authorization. Prepare the requested contents in a session-writable directory
+and select the exact Git owner and a new owner-relative name under an existing
+directory. The command checks reservations using the existing ledger and
+creates the local delivery. Publication uses its usual contract.
+
+Other changes require a `begin` contract with exact paths, real native author IDs, an observable
+requirement and checks, subject to the independent-repository exception below.
+
+When the shared ledger is read-only, Omar may expressly authorize a specific
+delivery in an independent, unregistered Git repository using its native Git
+workflow. Confirm the Git owner and common directory against the canonical and
+local registrations, including linked worktrees. Verify the absence of active
+hooks and overlapping task scopes and that local instructions permit native
+Git. For publication, confirm the authorized files, remote and branch, check the
+changes and have the exact candidate independently reviewed. Commit only the
+reviewed files, preserve unrelated work and staging,
+and verify the published SHA at the authorized ref. This exception confers no
+additional filesystem, network or client permissions. If an applicable hook or
+approval blocks the operation, report the blocker.
+
 Use the active client's native subagents for independent work; assign exclusive
 paths and record the IDs returned by its native tool. A child's environment can
 inherit its parent's thread ID; do not use that variable as proof of identity.

@@ -189,7 +189,7 @@ both orchestration and execution on the device. Review the new hook in
 supplies the absolute interpreter and script paths for every Constellation
 command, so the agent can run it from any of the selected folders.
 Installations with a custom shared ledger also supply the quoted
-`--state-dir` prefix for `pull`, `save-note` and the task lifecycle. Git runs
+`--state-dir` prefix for `pull`, `save-note`, `deliver-local` and the task lifecycle. Git runs
 through the agent's tools under the session's filesystem and network
 permissions. See the [native hooks guide](https://learn.chatgpt.com/docs/hooks).
 
@@ -214,6 +214,27 @@ The command checks the initialized shared ledger in read-only mode and creates
 the new file atomically. It reports a conflict if an unfinished task owns the
 path or a file already exists there. Complete the note's metadata before saving.
 Private ENGIE learning uses its dedicated capture workflow.
+
+### Delivering local files with a read-only ledger
+
+On macOS or Linux, a request to deliver a new file or folder authorizes the
+local copy, including inside OmarOS. Run `deliver-local` directly in the
+session that has the files and can write the destination. For example, if a
+user asks for selected attachments in a new folder, prepare just those files
+in a temporary directory accessible to the session. For an archive, inspect
+the entries and extract the requested regular files inside that directory.
+
+```sh
+python3 constellation.py deliver-local /absolute/path/to/checkout /tmp/prepared-files project/Presentation
+```
+
+The destination is relative to the exact Git owner. Its parent directory
+must exist. Constellation checks the initialized shared ledger with read
+access and creates the requested new file or directory. A successful result
+reports the destination and file count. An existing destination or an
+overlapping reservation stops the copy. The operation is local and uses
+the session's own filesystem permissions. A later publication follows the
+owner's ordinary reviewed workflow.
 
 ### Editing and publishing
 

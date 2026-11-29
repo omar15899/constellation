@@ -96,6 +96,10 @@ def main() -> int:
     begin.add_argument('task')
     save_note_cmd = commands.add_parser('save-note', help='Create a local OmarOS knowledge note from UTF-8 stdin')
     save_note_cmd.add_argument('path', help='Exact path relative to the registered OmarOS root')
+    delivery = commands.add_parser('deliver-local', help='Copy a requested local file or directory with read-only ledger access')
+    delivery.add_argument('root', type=Path, help='Exact Git worktree root of the destination')
+    delivery.add_argument('source', type=Path, help='Prepared local file or directory')
+    delivery.add_argument('destination', help='New path relative to the root, under an existing directory')
     for name in ('status', 'checkpoint', 'review', 'commit', 'push', 'recover', 'finish', 'cancel', 'assign'):
         p = commands.add_parser(name)
         p.add_argument('task')
@@ -199,8 +203,12 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     store = (EngieLearningStore() if args.engie_learning else
-             Store(args.state_dir, read_only=args.command == 'git-hook'))
-    if args.command == 'pull':
+             Store(args.state_dir, read_only=args.command in {'deliver-local', 'git-hook'}))
+    if args.command == 'deliver-local':
+        from constellation.local_delivery import deliver_local
+
+        result = deliver_local(store, args.root, args.source, args.destination)
+    elif args.command == 'pull':
         result = git.pull(store, args.root)
     elif args.command == 'begin':
         result = store.begin(args.task, **json.load(sys.stdin))
