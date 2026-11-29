@@ -76,7 +76,10 @@ def probe(source: Path, cwds: list[Path], executable: str, require_trust: bool) 
         prompt = subprocess.run([executable, 'debug', 'prompt-input', 'Inspect installed capabilities only.'], cwd=cwd, capture_output=True, text=True, timeout=60)
         present = {role: role in prompt.stdout for role in roles}
         context = {'cwd': str(cwd), 'roles_present': present, 'skills': [{'name': row['name'], 'path': str(Path(row['path']).resolve()), 'enabled': row['enabled']} for row in selected_skills], 'hooks': [{'event': row['eventName'], 'enabled': row['enabled'], 'trust': row['trustStatus'], 'hash': row['currentHash']} for row in selected_hooks], 'errors': context_skills['errors'] + context_hooks['errors'], 'prompt_render_exit': prompt.returncode}
-        context['ok'] = prompt.returncode == 0 and len(roles) == 8 and all(present.values()) and bool(selected_skills) and len(selected_hooks) == 2 and not context['errors'] and all(row['enabled'] for row in selected_hooks)
+        events = sorted(row['eventName'] for row in selected_hooks)
+        context['ok'] = (prompt.returncode == 0 and len(roles) == 8 and all(present.values())
+                         and bool(selected_skills) and events == ['preToolUse', 'stop', 'userPromptSubmit']
+                         and not context['errors'] and all(row['enabled'] for row in selected_hooks))
         if require_trust:
             context['ok'] = context['ok'] and all(row['trustStatus'] == 'trusted' for row in selected_hooks)
         report['contexts'].append(context)

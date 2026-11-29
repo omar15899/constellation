@@ -1,4 +1,4 @@
-"""Two native hooks: declared edit scope and bounded unfinished-work notices.
+"""Native hooks for prompt guidance, declared edit scope and unfinished work.
 
 These are cooperative guards, not a shell sandbox. Arbitrary programs can write
 without a structured edit payload; exact Git publication checks are separate.
@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 from typing import Any, Mapping, TextIO
 
@@ -299,9 +300,45 @@ def stop(payload: Mapping[str, Any], store: Store | None = None) -> dict[str, An
                 else {"decision": "block", "reason": reason})
 
 
+def _shell_command(arguments: list[str]) -> str:
+    """Quote executable and arguments for PowerShell on Windows or a POSIX shell."""
+    if IS_WINDOWS:
+        return '& ' + ' '.join("'" + item.replace("'", "''") + "'" for item in arguments)
+    return shlex.join(arguments)
+
+
+def _prompt_guidance() -> dict[str, Any]:
+    """Return task guidance with the native hook's interpreter, source and ledger."""
+    arguments = [str(Path(sys.executable).absolute()), '-I', '-B',
+                 str(Path(__file__).resolve().parents[1] / 'constellation.py')]
+    prefix = f"For all Constellation commands use this command prefix: {_shell_command(arguments)}\n"
+    state_dir = os.environ.get('CONSTELLATION_STATE_DIR')
+    if state_dir:
+        # The installer can select a ledger just for the hook process. The
+        # agent's shell must address that same ledger even from another cwd.
+        directory = str(Path(state_dir).expanduser().resolve())
+        ledger_command = _shell_command([*arguments, '--state-dir', directory])
+        prefix += ("For shared-ledger commands (pull, save-note and the task lifecycle), "
+                   f"use this exact prefix: {ledger_command}\n")
+    context = prefix + (
+        "For requested changes to OmarOS or repositories in Omar's GitHub workspace, "
+        "identify each exact Git owner from the request and follow its local instructions. "
+        "Before new online work, run pull ROOT for each affected owner. If skipped, retain "
+        "local work and continue compatible changes. A change request in Omar's own repository "
+        "authorizes committing and pushing the requested, reviewed files to its established "
+        "remote and branch. Resolve any unknown owner or destination before publication. Use "
+        "a publish contract with exact paths, destination and publication_message. Complete "
+        "its checks and independent review to commit, push and verify the remote SHA. Other "
+        "owners require their own publication authorization. Keep private and local-only work "
+        "local. Use save-note for new local OmarOS knowledge notes. Respect offline requests "
+        "and read-only consultations."
+    )
+    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
+
+
 def main(event: str, stdin: TextIO | None = None) -> int:
     """Read one native hook object and emit one decision without storing input."""
-    if event not in {"pre-tool", "stop"}:
+    if event not in {"pre-tool", "stop", "prompt-submit"}:
         raise ValueError("Unsupported hook event")
     try:
         payload = json.load(stdin or sys.stdin)
@@ -309,9 +346,14 @@ def main(event: str, stdin: TextIO | None = None) -> int:
             raise ValueError("Hook input must be an object")
     except (ValueError, OSError):
         output = (_deny("Malformed hook payload") if event == "pre-tool" else
-                  {"systemMessage": "Constellation could not inspect pending tasks: malformed hook payload."})
+                  {"systemMessage": "Constellation received a malformed hook payload."})
     else:
-        output = pre_tool(payload) if event == "pre-tool" else stop(payload)
+        if event == "prompt-submit":
+            output = _prompt_guidance()
+        elif event == "pre-tool":
+            output = pre_tool(payload)
+        else:
+            output = stop(payload)
     print(json.dumps(output))
     # JSON decisions need successful hook transport; exit 2 is reserved by
     # clients for hook errors and can hide the structured denial.

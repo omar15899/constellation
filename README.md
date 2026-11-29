@@ -52,6 +52,10 @@ Use Python 3.11+, Git and the client you want to configure. Keep the Constellati
 checkout or extracted source package in a stable location outside client homes.
 Run the installer with `python3 constellation.py` on macOS or Linux and
 `py -3 .\constellation.py` in Windows PowerShell.
+On macOS, some shells select Apple's older `/usr/bin/python3`. The entry point
+checks `/opt/homebrew/bin/python3` and `/usr/local/bin/python3` in that order
+and restarts with a verified Python 3.11+ in isolated mode. A supported
+interpreter runs directly. You can also invoke a specific Python by absolute path.
 On Windows, put Git for Windows on your `PATH` or set `CONSTELLATION_GIT` to
 the absolute path of its `git.exe`.
 
@@ -159,6 +163,45 @@ tool, and a worker's completion is a handoff rather than final approval.
 
 ## Work
 
+### Starting a change from a prompt
+
+In local Codex sessions, `UserPromptSubmit` gives the agent the Git workflow
+for changes to OmarOS and repositories in Omar's GitHub workspace. The agent
+selects each checkout from the request. For example, a prompt opened in
+`GitHub` can name a child repository whose branch and index it should use.
+Before beginning new online work, run this command from the Constellation
+checkout with Python 3.11 or later:
+
+```sh
+python3 constellation.py pull /absolute/path/to/the/repository
+```
+
+The command uses the checked-out branch's configured upstream and can advance
+it by fast-forward. Its JSON result reports whether it updated the checkout,
+found it current or ahead, or skipped it and why. If local edits prevent an
+update, retain them and continue work compatible with the current checkout.
+Consultations and offline requests need no synchronization.
+
+In ChatGPT Work on the desktop, use a local-only thread with access to the
+target checkout, Constellation's ledger and Git. Local command hooks require
+both orchestration and execution on the device. Review the new hook in
+`Settings > Hooks` on desktop or through `/hooks` in Codex CLI. The hook
+supplies the absolute interpreter and script paths for every Constellation
+command, so the agent can run it from any of the selected folders.
+Installations with a custom shared ledger also supply the quoted
+`--state-dir` prefix for `pull`, `save-note` and the task lifecycle. Git runs
+through the agent's tools under the session's filesystem and network
+permissions. See the [native hooks guide](https://learn.chatgpt.com/docs/hooks).
+
+When Omar requests a change in his own repository, he authorizes committing
+and pushing the requested, independently reviewed files to its established
+remote and branch as part of that task. Apply the owner's local instructions
+and resolve an unknown owner or destination before publication. Other owners
+require their own publication authorization. Private and local-only deliveries
+stay local, including new local knowledge notes saved with `save-note`.
+
+### Saving local notes
+
 On macOS and Linux, create a new local Markdown note in OmarOS
 with UTF-8 content on stdin:
 
@@ -171,6 +214,8 @@ The command checks the initialized shared ledger in read-only mode and creates
 the new file atomically. It reports a conflict if an unfinished task owns the
 path or a file already exists there. Complete the note's metadata before saving.
 Private ENGIE learning uses its dedicated capture workflow.
+
+### Editing and publishing
 
 For other edits and publication, read the owner's profile and open a contract
 with **exact file paths** and real native author IDs. One contract per Git
@@ -189,8 +234,8 @@ python3 constellation.py publish example 'Describe the change'
 `["whitespace"]`). Select checks appropriate to the change; whitespace alone
 establishes no behavioral correctness. Use `mode: "local"` for a local deliverable
 and close it with `finish` after checks and independent review. The default
-publication mode freezes the Git destination. Obtain authorization for the
-scope and destination before opening a task for publication.
+publication mode freezes the Git destination. Record the authorized scope and
+established destination when opening a task for publication.
 
 For automatic publication, include `mode: "publish"` and a
 `publication_message` in the authorized task contract. Once all required checks

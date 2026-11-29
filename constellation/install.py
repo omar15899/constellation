@@ -40,6 +40,7 @@ from .projects import load_projects, relocate_entries
 BEGIN = '# BEGIN Constellation native entries'
 END = '# END Constellation native entries'
 CLIENTS = ('all', 'codex', 'claude', 'copilot', 'visual-studio')
+CODEX_HOOK_ACTIONS = {'PreToolUse': 'pre-tool', 'Stop': 'stop', 'UserPromptSubmit': 'prompt-submit'}
 UNREAD = object()
 
 
@@ -390,7 +391,7 @@ def _owned_codex_hook(handler: Mapping[str, Any], source: Path, home: Path) -> b
         tail = argv[2:]
         if len(tail) >= 2 and tail[0] == '--state-dir':
             tail = tail[2:]
-        return tail in (['hook', 'pre-tool'], ['hook', 'stop'])
+        return len(tail) == 2 and tail[0] == 'hook' and tail[1] in CODEX_HOOK_ACTIONS.values()
     return target == home / '.codex/hooks/omaros_permission_guard.py'
 
 
@@ -435,7 +436,7 @@ def _codex_entries(source: Path, home: Path, state_dir: Path,
     if state_dir != default_state_dir().resolve():
         argv.extend(['--state-dir', str(state_dir)])
     argv.append('hook')
-    for event, action in [('PreToolUse', 'pre-tool'), ('Stop', 'stop')]:
+    for event, action in CODEX_HOOK_ACTIONS.items():
         command = _powershell_command([*argv, action]) if os.name == 'nt' else shlex.join([*argv, action])
         handler = {'type': 'command', 'command': command, 'timeout': 10}
         if os.name == 'nt':

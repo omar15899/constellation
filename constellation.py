@@ -16,6 +16,36 @@ SOURCE = Path(__file__).resolve().parent
 sys.path.insert(0, str(SOURCE))
 
 
+def _require_supported_python() -> None:
+    """Restart an older macOS launcher with a supported Homebrew Python.
+
+    The candidate paths match the Git hooks. Probe each in isolated mode
+    before replacing this process, retaining stdin, CLI arguments and cwd.
+
+    Raises:
+        RuntimeError: The current interpreter is too old and no supported
+            replacement is available.
+    """
+    if sys.version_info >= (3, 11):
+        return
+    if sys.platform == 'darwin':
+        script = str(SOURCE / 'constellation.py')
+        for executable in ('/opt/homebrew/bin/python3', '/usr/local/bin/python3'):
+            try:
+                if os.path.samefile(executable, sys.executable):
+                    continue
+                probe = subprocess.run(
+                    [executable, '-I', '-B', '-c', 'import sys; sys.exit(sys.version_info < (3, 11))'],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=5, check=False,
+                )
+                if probe.returncode == 0:
+                    os.execv(executable, [executable, '-I', '-B', script, *sys.argv[1:]])
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+    raise RuntimeError('Run constellation.py with the absolute path to a Python 3.11+ interpreter.')
+
+
 def _skill_interpreter(group: str) -> str:
     """Select a local explicit Python, installed group runtime, or this Python."""
     override = os.environ.get('CONSTELLATION_SKILL_PYTHON')
@@ -37,6 +67,7 @@ def _skill_interpreter(group: str) -> str:
 
 def main() -> int:
     """Dispatch explicit commands without a second agent runtime."""
+    _require_supported_python()
     python_options = ('-X', 'utf8') if os.name == 'nt' else ()
     if os.name == 'nt':
         # Windows' redirected streams default to the ANSI code page. Native
@@ -59,6 +90,8 @@ def main() -> int:
     commands = parser.add_subparsers(dest='command', required=True)
     guard = commands.add_parser('guard-status')
     guard.add_argument('--root', required=True, type=Path)
+    pull = commands.add_parser('pull', help='Fast-forward the exact Git owner from its upstream when safe')
+    pull.add_argument('root', type=Path)
     begin = commands.add_parser('begin', help='Read the change contract as JSON from stdin')
     begin.add_argument('task')
     save_note_cmd = commands.add_parser('save-note', help='Create a local OmarOS knowledge note from UTF-8 stdin')
@@ -76,7 +109,7 @@ def main() -> int:
     check.add_argument('argv', nargs=argparse.REMAINDER)
     hook = commands.add_parser('hook')
     hook.add_argument('--client', choices=('shared', 'copilot'), default='shared')
-    hook.add_argument('event', choices=('pre-tool', 'stop', 'sessionStart',
+    hook.add_argument('event', choices=('pre-tool', 'stop', 'prompt-submit', 'sessionStart',
                                       'subagentStart', 'preToolUse', 'agentStop', 'subagentStop'))
     git_hook = commands.add_parser('git-hook')
     git_hook.add_argument('event', choices=('pre-commit', 'pre-push'))
@@ -167,7 +200,9 @@ def main() -> int:
         return 0
     store = (EngieLearningStore() if args.engie_learning else
              Store(args.state_dir, read_only=args.command == 'git-hook'))
-    if args.command == 'begin':
+    if args.command == 'pull':
+        result = git.pull(store, args.root)
+    elif args.command == 'begin':
         result = store.begin(args.task, **json.load(sys.stdin))
     elif args.command == 'checkpoint':
         result = store.checkpoint(args.task, **json.load(sys.stdin))

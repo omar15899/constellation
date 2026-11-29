@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import stat
 import subprocess
@@ -99,6 +100,123 @@ def target(root: str | Path, remote: str = 'origin', branch: str | None = None,
 def _target_current(root: str | Path, frozen: dict[str, str]) -> None:
     if target(root, frozen['remote'], frozen['branch'], frozen['ref']) != frozen:
         raise GitError('Branch or remote push URL changed since task creation')
+
+
+def _pull_upstream(root: Path) -> tuple[str, str, str, str] | None:
+    """Resolve the checked-out branch and its single configured GitHub upstream."""
+    branch = _text(root, 'symbolic-ref', '--quiet', 'HEAD', allowed_exit=(0, 1))
+    if not branch.startswith('refs/heads/'):
+        return None
+    fields = _text(root, 'for-each-ref', '--format=%(upstream:remotename)%00'
+                   '%(upstream:remoteref)%00%(upstream)', '--', branch).split('\0')
+    if len(fields) != 3:
+        return None
+    remote, ref, tracking = fields
+    if (not remote or remote.startswith('-') or remote == '.' or not ref.startswith('refs/heads/')
+            or tracking != f'refs/remotes/{remote}/{ref.removeprefix("refs/heads/")}'):
+        return None
+    if _text(root, 'symbolic-ref', '--quiet', tracking, allowed_exit=(0, 1)):
+        return None
+    url = _text(root, 'remote', 'get-url', '--all', '--', remote)
+    if not re.fullmatch(r'(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)'
+                        r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?', url):
+        return None
+    if _text(root, 'ls-remote', '--get-url', url) != url:
+        return None
+    return branch, ref, tracking, url
+
+
+def _pull_skip_reason(root: Path, tasks: list[dict[str, Any]]) -> str | None:
+    """Check worktree state and reservations shared by this repository's worktrees."""
+    worktrees = {os.fsdecode(field[9:]) for field in
+                 _run(root, 'worktree', 'list', '--porcelain', '-z').split(b'\0')
+                 if field.startswith(b'worktree ')}
+    if any(task['status'] != 'closed' and task['root'] in worktrees for task in tasks):
+        return 'An unfinished Constellation task owns this repository'
+    git_dir = _git_dir(root)
+    if any((git_dir / name).exists() for name in (
+            'index.lock', 'MERGE_HEAD', 'MERGE_AUTOSTASH', 'REVERT_HEAD', 'CHERRY_PICK_HEAD',
+            'BISECT_START', 'sequencer', 'rebase-apply', 'rebase-merge')):
+        return 'A Git operation is in progress'
+    if _run(root, '--no-optional-locks', 'status', '--porcelain=v1', '-z',
+            '--untracked-files=normal', '--ignore-submodules=none'):
+        return 'The worktree or index contains local changes'
+    return None
+
+
+def pull(store: Any, root: str | Path) -> dict[str, str]:
+    """Fast-forward an explicitly selected clean owner to its GitHub upstream.
+
+    Args:
+        store: Shared Constellation ledger used to serialize with task creation.
+        root: Exact native project or Git repository inside the registered GitHub workspace.
+
+    Returns:
+        A status of updated, up_to_date, ahead or skipped and the applicable
+        commit IDs or reason. A fetch can refresh the single upstream tracking ref.
+
+    Raises:
+        GitError: Git cannot read, fetch or integrate the selected upstream.
+    """
+    from .projects import load_projects
+    from .state import SOURCE
+
+    root = Path(root).resolve()
+    projects = load_projects(SOURCE, state_dir=store.root)
+    selected = next((row for row in projects if Path(row['root']) == root), None)
+    in_workspace = any(row.get('id') == 'workspace' and root.is_relative_to(row['root'])
+                       for row in projects)
+    if ((selected is None and not in_workspace)
+            or (selected is not None and selected.get('management') != 'native')):
+        return {'status': 'skipped', 'reason': 'Select a local GitHub workspace or native project owner'}
+    if (not (root / '.git').is_dir() or (root / '.git').is_symlink()
+            or _git_dir(root) != root / '.git'
+            or Path(_text(root, 'rev-parse', '--show-toplevel')).resolve() != root):
+        return {'status': 'skipped', 'reason': 'Select the exact, primary Git worktree'}
+
+    # Recheck under the same locks as begin after fetching outside the ledger lock.
+    with store._begin_locked(root) as peers:
+        reason = _pull_skip_reason(root, store.list_tasks() + peers)
+        if reason:
+            return {'status': 'skipped', 'reason': reason}
+    upstream = _pull_upstream(root)
+    if upstream is None:
+        return {'status': 'skipped', 'reason': 'The current branch needs a named GitHub upstream'}
+    branch, ref, tracking, url = upstream
+    before = _text(root, 'rev-parse', '--verify', 'HEAD')
+    after = remote_sha(root, {'url': url, 'ref': ref})
+    if after is None:
+        return {'status': 'skipped', 'reason': 'The upstream branch is absent'}
+    if before == after:
+        return {'status': 'up_to_date', 'head': before}
+    _run(root, 'fetch', '--no-tags', '--no-prune', '--no-prune-tags', '--refmap=',
+         '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-maintenance',
+         '--', url, f'{after}:{tracking}')
+    with store._begin_locked(root) as peers:
+        reason = _pull_skip_reason(root, store.list_tasks() + peers)
+        if reason:
+            return {'status': 'skipped', 'reason': reason}
+        if _pull_upstream(root) != upstream or _text(root, 'rev-parse', '--verify', 'HEAD') != before:
+            return {'status': 'skipped', 'reason': 'The checkout or upstream changed during fetch'}
+        base = _text(root, 'merge-base', before, after, allowed_exit=(0, 1))
+        if base == after:
+            return {'status': 'ahead', 'head': before}
+        if base != before:
+            return {'status': 'skipped', 'reason': 'Local and upstream history have diverged'}
+        entries = _run(root, 'ls-files', '-v', '-z')
+        if any(entry.startswith(b'S ') or entry[:1].islower() for entry in entries.split(b'\0')):
+            return {'status': 'skipped', 'reason': 'The index hides worktree changes'}
+        changed = _run(root, 'diff', '--no-renames', '--name-only', '-z', before, after, '--')
+        for name in changed.split(b'\0'):
+            path = root / os.fsdecode(name)
+            if any((parent / '.git').exists() for parent in (path, *path.parents)
+                   if root in parent.parents):
+                return {'status': 'skipped', 'reason': 'Incoming paths intersect a nested Git owner'}
+        _run(root, '-c', 'submodule.recurse=false', 'merge', '--ff-only', '--no-autostash',
+             '--no-overwrite-ignore', '--no-squash', '--', after)
+        if _text(root, 'rev-parse', '--verify', branch) != after:
+            raise GitError('Fast-forward could not be verified on the selected branch')
+        return {'status': 'updated', 'before': before, 'after': after}
 
 
 def _paths(root: Path, paths: list[str],
