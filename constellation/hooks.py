@@ -248,9 +248,9 @@ def _git_workflow_guidance() -> str:
         "Before new online work, run pull ROOT for each affected owner. If skipped, retain "
         "local work and continue compatible changes. A change request in Omar's own repository "
         "authorizes committing and pushing the requested, reviewed files to its established "
-        "remote and branch. Resolve any unknown owner or destination before publication. Use "
-        "a publish contract with exact paths, destination and publication_message. Complete "
-        "its checks and independent review to commit, push and verify the remote SHA. Other "
+        "remote and branch. Use git commit and git push directly. These commands require no "
+        "Constellation task, ledger or publishing hook. Verify the remote SHA after a push. "
+        "When using the optional tracked publication workflow, follow its contract. Other "
         "owners require their own publication authorization. Keep private and local-only work "
         "local. Respect offline requests and read-only consultations."
     )

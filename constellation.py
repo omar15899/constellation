@@ -194,6 +194,13 @@ def main() -> int:
                                str(script), *args.arguments]).returncode
     from constellation.state import EngieLearningStore, StateError, Store, ready
     from constellation import git
+    if args.command == 'git-hook':
+        root = Path.cwd()
+        if args.event == 'pre-push':
+            if len(args.arguments) != 2:
+                parser.error('pre-push requires remote name and URL')
+            return git.native_hook(root, args.event, args.arguments, sys.stdin.buffer.read())
+        return git.native_hook(root, args.event, args.arguments, None)
     if args.command == 'save-note':
         from constellation.local_notes import save_note
 
@@ -203,7 +210,7 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     store = (EngieLearningStore() if args.engie_learning else
-             Store(args.state_dir, read_only=args.command in {'deliver-local', 'git-hook'}))
+             Store(args.state_dir, read_only=args.command == 'deliver-local'))
     if args.command == 'deliver-local':
         from constellation.local_delivery import deliver_local
 
@@ -248,14 +255,6 @@ def main() -> int:
         result = git.publish(store, args.task, args.message)
     elif args.command == 'recover':
         result = git.recover(store, args.task)
-    elif args.command == 'git-hook':
-        root = Path.cwd()
-        if args.event == 'pre-commit':
-            result = git.pre_commit(root, store)
-        else:
-            if len(args.arguments) != 2:
-                parser.error('pre-push requires remote name and URL')
-            result = git.pre_push(root, *args.arguments, sys.stdin.read(), store)
     else:
         parser.error('Unsupported command')
     print(json.dumps(result, ensure_ascii=False, indent=2))

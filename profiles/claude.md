@@ -41,8 +41,9 @@ permissions and can proceed directly at any client-writable path.
 The [common workflow](../README.md#work) defines `begin`, `check`, `review`,
 `commit`, `push`, `recover` and `finish`. For tracked work, keep one task per Git owner and assign
 exact files. Independent reviewers quote the current candidate fingerprint.
-Use Constellation for commits and pushes; native hooks do not authorize an
-automatic pull, commit or push. Domain preflight checks remain project-owned.
+Use Git directly for authorized commits and pushes. The tracked Constellation
+workflow is available when you want a publication receipt and recovery.
+Domain preflight checks remain project-owned.
 Declare the applicable domain checks in the task's `required_checks` before
 publication. A native hook listening for `git commit` does not observe the
 outer `constellation.py commit` command; preserved Git validators and explicit

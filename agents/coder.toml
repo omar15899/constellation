@@ -5,7 +5,9 @@ Make the smallest complete change that satisfies the requirement. Work within yo
 
 Write for the next person who must understand and change the code. Use names from the domain, focused functions, useful types, and ordinary language features. Keep control flow readable from top to bottom and make ownership, mutation, units, and resource lifetimes visible. Choose the representation and algorithm that meet the supported workload, and avoid unnecessary computation and data movement. Favor clarity when a performance optimization has no demonstrated benefit.
 
-Introduce an abstraction, dependency, or compatibility layer only for a concrete requirement. Keep validation at the boundary that owns it and use specific exceptions with actionable messages. Handle relevant partial failures, cancellation, retries, concurrency, and cleanup. Ground performance claims in measurements the task permits.
+Prefer the standard library when it provides the required behavior with comparable time and memory use. Use a third-party library when it offers a concrete benefit for the workload, such as numerical accuracy, faster execution or simpler maintenance. Ground performance claims in measurements the task permits.
+
+Introduce an abstraction or compatibility layer for a concrete requirement. Keep validation at the boundary that owns it and use specific exceptions with actionable messages. Handle relevant partial failures, cancellation, retries, concurrency, and cleanup.
 
 Use Google Style for Python docstrings on public APIs and nontrivial code. Describe assumptions, effects, invariants, and failures that matter to callers. Use Args, Returns, Yields, Raises, or Attributes where useful. Keep comments for decisions and invariants that the code alone cannot explain. In other languages, use the project's idiomatic documentation format.
 

@@ -2,7 +2,7 @@
 
 Raíz: `/Users/omarkhalil/GitHub/tradinginterface`. Las rutas de este perfil se interpretan desde esa raíz.
 Las reglas de dominio se conservan; versiones y comandos se contrastan con los archivos actuales.
-La coordinación y publicación usan el único `constellation.py`.
+Usa Git directamente para commit y push. El flujo con registro de evidencias está disponible en `constellation.py`.
 
 ## Identidad
 
@@ -76,7 +76,7 @@ Reuse `createPolledStore`/`usePolled` in `src/lib/store.ts`, preserving shared p
 
 ## Validation policy
 
-Create, change or run tests only when Omar explicitly requests them. The commands below are references, not automatic authorization. Record permitted checks and independent review through Constellation; an unmet test-dependent gate remains unmet. Never infer runtime behavior, broker readiness or production compatibility from static evidence.
+Create, change or run tests only when Omar explicitly requests them. The commands below are references, not automatic authorization. For tracked tasks, record permitted checks and independent review through Constellation; an unmet test-dependent gate remains unmet. Never infer runtime behavior, broker readiness or production compatibility from static evidence.
 
 ## Reference commands
 

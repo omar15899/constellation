@@ -34,8 +34,10 @@
 - Write code a human can read from top to bottom. Use domain names, focused
   functions, visible data ownership and ordinary control flow. Prefer a
   straightforward algorithm that fits the expected inputs. Prefer the standard
-  library and established project dependencies. Explain the need for a new
-  dependency or abstraction in terms of a requirement it meets. Keep errors
+  library when it delivers the same behavior with comparable runtime and
+  memory use. Use a third-party library when it brings a concrete benefit
+  for the supported workload, such as correctness, speed or simpler maintenance.
+  Introduce abstractions for a concrete need. Keep errors
   actionable and handle relevant partial failures and cleanup explicitly.
 - Use Google Style docstrings for Python public APIs and nontrivial functions.
   Document the inputs, results, errors, assumptions and effects callers need
@@ -136,21 +138,14 @@ deliveries require no Constellation task, ledger access or actor registration.
 On macOS and Linux, `save-note` and `deliver-local` remain available when
 reservation checks are desired.
 
-For publication through Constellation, open a `begin` contract with exact
-paths, native author IDs, an observable requirement and checks. The
-independent-repository publication exception follows.
+Use native `git commit` and `git push` directly in registered and unregistered
+repositories. Neither command requires a Constellation task, a writable ledger
+or a recorded review. Confirm the authorized files, owner and destination,
+preserve unrelated changes and staging, and verify the published SHA at the
+intended ref. Respect project validators and remote branch permissions.
 
-When the shared ledger is read-only, Omar may expressly authorize a specific
-delivery in an independent, unregistered Git repository using its native Git
-workflow. Confirm the Git owner and common directory against the canonical and
-local registrations, including linked worktrees. Verify the absence of active
-hooks and overlapping task scopes and that local instructions permit native
-Git. For publication, confirm the authorized files, remote and branch, check the
-changes and have the exact candidate independently reviewed. Commit only the
-reviewed files, preserve unrelated work and staging,
-and verify the published SHA at the authorized ref. This exception confers no
-additional filesystem, network or client permissions. If an applicable hook or
-approval blocks the operation, report the blocker.
+To opt into tracked publication, open a `begin` contract with exact paths,
+native author IDs, an observable requirement and checks.
 
 Use the active client's native subagents for independent work; assign exclusive
 paths and record the IDs returned by its native tool. A child's environment can
@@ -168,15 +163,14 @@ The coordinator integrates and commissions independent review after checks.
 Reviewers read the actual candidate and quote its current fingerprint; authors
 and the coordinator cannot approve their own work. A later edit invalidates
 checks and approval. Register failed reviews and resolve their evidence.
-For an authorized publication, declare `mode: "publish"` and a natural
+For automatic publication of a tracked task, declare `mode: "publish"` and a natural
 `publication_message` in the task contract. The first eligible independent
 approval starts publication when the required checks are current. Collect all
 commissioned reports and resolve findings before submitting that approval. Use `publish`
 to resume the same task, or `commit`, `push`, and `recover` for separate steps
 through the common entry point. The gate binds the exact Git objects and frozen
-destination and preserves foreign staged paths. Never bypass a gate with a
-different Git command or alternate state store. Local hooks are guardrails,
-not a sandbox or an authentication boundary.
+destination and preserves foreign staged paths. A tracked publication receipt
+requires completion of the workflow for that exact candidate.
 Store curated milestones in the task ledger; never store transcripts there.
 A push is complete only after the exact SHA is verified at the declared remote
 and branch. Preserve other work and personal Codex settings.

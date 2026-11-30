@@ -13,7 +13,7 @@ Constellation/
 ├── profiles/              # project constraints and native client guides
 ├── instructions/          # shared working contract
 ├── resources/automations/ # integration code, separate from skill discovery
-├── git-hooks/             # Git entries into the same publication gate
+├── git-hooks/             # compatibility hooks for earlier installations
 ├── tests/                 # existing suites and focused regressions
 ├── resource-inventory.json
 └── migration.py           # inventory, preservation and explicit retirement
@@ -93,7 +93,12 @@ On macOS and Linux, the CLI installers use links for shared resources. The
 Windows CLI installers and Visual Studio target produce regular files and skill
 directories. Reinstall after editing canonical resources. The installer records
 private rollback receipts and reports existing entries that need attention.
-Windows installation leaves repository Git hook configuration as it was.
+The installer preserves each repository's Git hook configuration on every
+platform. Earlier installations may still point `core.hooksPath` at this
+checkout's `git-hooks/`. After updating the checkout, those entries pass
+ordinary Git operations through to the project's retained validators.
+The original installation receipt records the previous hook configuration
+for rollback.
 On Windows, an installation and its receipt need to be on the same local
 volume. Select `install --state-dir` on the target volume if necessary.
 
@@ -164,8 +169,8 @@ who owns further assignments. Local review also works outside a tracked task.
 To activate hook guidance, an installed client must admit the hook and expose
 delegation to the coordinator. If delegation is unavailable, the coordinator
 continues the authorized work, describes the checks it could perform and
-identifies the outstanding independent review. A publication requiring that
-review stays pending.
+identifies the outstanding independent review. If the user chose the tracked
+publication workflow, its approval remains pending.
 
 ### From request to reviewed result
 
@@ -216,11 +221,13 @@ examined and whether the importer actually ran.
 
 Start at the public entry point and reuse the component that owns the behavior.
 In the importer example, look for the project's existing CSV reader before
-introducing a new parser. Prefer existing project dependencies and the standard
-library when they handle the supported inputs and workload. A new dependency
-should have a concrete benefit a maintainer can explain. Use names from the
-domain, keep state changes visible and choose an algorithm suited to the
-expected data size.
+introducing a new parser. For ordinary CSV input, Python's `csv` module
+already handles quoted fields and escaped delimiters. Prefer the standard
+library when it delivers the same behavior with comparable time and memory
+use for the expected workload. Use a third-party library when it brings a
+concrete benefit, such as a required file format, better numerical accuracy
+or a measured speedup. Weigh that benefit against the cost of maintaining
+the dependency. Use names from the domain and keep state changes visible.
 
 Document the contract where a caller or maintainer needs it. A reader
 docstring should explain accepted headers, the outcome for a malformed row,
@@ -239,6 +246,23 @@ Use the native client to edit any file at any path the session and operating
 system allow, including files outside a Git checkout. Local editing needs no
 Constellation contract, author registration or ledger. A client running in
 YOLO mode uses its own permission settings.
+
+### Ordinary Git commits and pushes
+
+Use `git commit` and `git push` directly in any repository where you have
+permission. Both commands are available with or without a Constellation task,
+ledger or recorded approval. Git runs the project's own hooks and the remote
+applies its access and branch rules. When the client supports delegation,
+the coordinator requests independent review for substantive changes.
+If you want Constellation to record the checks,
+bind an approval to an exact set of changes and publish that version, choose
+the [tracked publication workflow](#tracking-a-task-and-publishing).
+
+If Codex reports that its execution policy forbids a direct push, inspect
+the rule files loaded by that client. For example, to check a personal rule
+file locally, run `codex execpolicy check --rules PATH -- git push origin main`.
+Supply each applicable file with its own `--rules` option. Codex loads rule
+changes on restart. [Codex rules](https://developers.openai.com/codex/rules)
 
 ### Starting a repository change from a prompt
 
@@ -271,7 +295,7 @@ through the agent's tools under the session's filesystem and network
 permissions. See the [native hooks guide](https://learn.chatgpt.com/docs/hooks).
 
 When Omar requests a change in his own repository, he authorizes committing
-and pushing the requested, independently reviewed files to its established
+and pushing the requested files to its established
 remote and branch as part of that task. Apply the owner's local instructions
 and resolve an unknown owner or destination before publication. Other owners
 require their own publication authorization. Private and local-only deliveries
@@ -365,11 +389,11 @@ native tool, not an inherited environment ID. Private records live under
 `%LOCALAPPDATA%\Constellation` on Windows. They contain neither conversations nor
 tool output.
 
-Shared hooks leave file edits to the client and inspect recognized shell commands. Stop hooks report pending work
-without inventing completion. Git controls the candidate tree, outgoing commits
-and exact destination. Publication preserves foreign staged work and confirms
-the remote SHA. Recorded identities enforce declared independence; they neither
-authenticate processes nor certify the intellectual quality of a review.
+Shared client hooks leave file edits to the client and inspect recognized
+shell commands. Stop hooks report pending work. For tracked publication,
+Constellation checks the candidate tree, outgoing commits and exact destination,
+preserves foreign staged work and confirms the remote SHA. Recorded identities
+let it check that the reviewer and author are distinct.
 
 The Notes/Reminders monitor preserves its three local snapshots using exact
 receipts, hashes and indexes; this automation does not authorize a push.

@@ -550,44 +550,6 @@ def _effective_hooks(root: Path) -> dict[str, Any]:
     return {'configured': configured, 'directory': str(directory), 'active': active}
 
 
-def _git_entries(source: Path, projects: Sequence[Mapping[str, Any]],
-                 operations: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Plan Git installation while retaining unknown or unsupported hook paths."""
-    skipped: list[str] = []
-    conflicts: list[dict[str, str]] = []
-    desired = source / 'git-hooks'
-    for project in projects:
-        root = Path(project['root'])
-        if os.name == 'nt':
-            skipped.append(str(root))
-            continue
-        before = _git_hooks(root)
-        if len(before) > 1:
-            raise ValueError(f'Ambiguous multiple core.hooksPath values: {root}')
-        effective = _effective_hooks(root)
-        active_directory = Path(effective['directory'])
-        if active_directory == desired:
-            continue
-        chain = project.get('preserve_git_hook_chain') or []
-        chain = [chain] if isinstance(chain, str) else chain
-        approved = {(root / directory).resolve() for directory in chain}
-        earlier = project.get('git_hooks_before')
-        known = active_directory in approved or (earlier and active_directory == (root / earlier).resolve())
-        if effective['configured'] is not None and not known:
-            conflicts.append({'path': str(root), 'reason': 'Preserved an unregistered core.hooksPath'})
-            continue
-        active = set(effective['active'])
-        if active and (active_directory not in approved or active - {'pre-commit', 'pre-push'}):
-            conflicts.append({'path': str(root), 'reason': 'Preserved active Git hooks outside the supported chain'})
-            continue
-        operations[str(root / '.git/config:core.hooksPath')] = {
-            'path': str(root), 'kind': 'git-hooks', 'value': str(desired),
-            'before': _values_fingerprint(before), 'before_values': before,
-            'effective_hooks_before': effective,
-        }
-    return {'git_hook_projects_skipped': skipped, 'git_hook_conflicts': conflicts}
-
-
 def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = None,
                *, client: str = 'all', copilot_home: Path | None = None,
                visual_studio_agent_dir: Path | None = None,
@@ -786,7 +748,9 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
         discovery_directories.extend(root / '.claude/skills' for root in
                                      [home, *(Path(row['root']) for row in projects if row['management'] == 'native')])
     if client == 'all':
-        result.update(_git_entries(source, native_projects, operations))
+        # Git keeps each owner's hook configuration. Older receipts can still
+        # restore the exact local values replaced by an earlier installation.
+        result['git_hook_projects_skipped'] = [row['root'] for row in native_projects]
     if client == 'visual-studio':
         from .visual_studio import plan_entries as visual_studio_entries
 

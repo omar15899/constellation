@@ -1,8 +1,8 @@
 """Exact-content publication with isolated indexes and recoverable Git intents.
 
-The commit command uses Git plumbing after the same gate exposed to hooks. It
-does not run arbitrary repository hooks: the central gate is the publication
-authority. Native pre-commit/pre-push hooks protect ordinary porcelain use.
+Tracked publication binds a reviewed tree to its destination. Native Git
+commands use their project validators, including those forwarded by a legacy
+Constellation hooks directory.
 Local records and reviewer names are accountable declarations, not a security
 boundary against a user who can rewrite the repository or these records.
 """
@@ -21,11 +21,14 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 from urllib.parse import urlsplit
 
 from .platform_support import (IS_WINDOWS, git_executable, is_reparse, read_ledger_record,
                                replace_ledger_record, secure_mkdir, validate_windows_lookup)
+
+LEGACY_HOOKS = Path(__file__).resolve().parents[1] / 'git-hooks'
+REVIEWED_PUSH_TARGET = 'CONSTELLATION_REVIEWED_PUSH_TARGET'
 
 
 class GitError(RuntimeError):
@@ -38,12 +41,16 @@ class _RecordedPublication(GitError):
 
 def _run(root: str | Path, *args: str, data: bytes | None = None,
          index: str | Path | None = None, timeout: int = 60,
+         reviewed_push_target: str | None = None,
          allowed_exit: tuple[int, ...] = (0,)) -> bytes:
     """Run Git with no inherited repository redirection and bounded execution."""
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     env['GIT_LITERAL_PATHSPECS'] = '1'
     env['GIT_NO_REPLACE_OBJECTS'] = '1'
     env['GIT_TERMINAL_PROMPT'] = '0'
+    env.pop(REVIEWED_PUSH_TARGET, None)
+    if reviewed_push_target is not None:
+        env[REVIEWED_PUSH_TARGET] = reviewed_push_target
     if index is not None:
         env['GIT_INDEX_FILE'] = str(index)
     executable = git_executable(project=Path(root).absolute())
@@ -394,19 +401,25 @@ def _configured_pre_commit(root: Path) -> bool:
     return bool(pre_commit - disabled)
 
 
-def _guard_paths(root: str | Path, policy: dict[str, Any], event: str) -> list[Path]:
-    root = Path(root)
-    paths = [Path(name) for name in policy.get(event.replace('-', '_') + '_hooks', [])]
-    chain = policy.get('preserve_git_hook_chain', [])
+def _retained_hooks(root: Path, policy: dict[str, Any], event: str) -> list[Path]:
+    """List the project's declared executables, excluding the forwarding hook."""
+    paths = [root / name for name in policy.get(event.replace('-', '_') + '_hooks', [])]
+    chain = policy.get('preserve_git_hook_chain') or []
     if isinstance(chain, str):
         chain = [chain]
     for directory in chain:
-        hook = Path(directory) / event
+        hook = root / directory / event
         if hook.exists():
             paths.append(hook)
-    canonical = Path(__file__).resolve().parents[1] / 'git-hooks' / event
-    retained = [path for path in dict.fromkeys(paths) if path.resolve() != canonical]
+    canonical = LEGACY_HOOKS / event
+    return [path for path in dict.fromkeys(paths) if path.resolve() != canonical]
+
+
+def _guard_paths(root: str | Path, policy: dict[str, Any], event: str) -> list[Path]:
+    root = Path(root)
+    retained = _retained_hooks(root, policy, event)
     if event == 'pre-commit':
+        canonical = LEGACY_HOOKS / event
         # commit-tree bypasses the native commit event. Never omit a current
         # project validator simply because installation left its hooks intact.
         if _configured_pre_commit(root):
@@ -665,9 +678,8 @@ def _preserve_index(root: str | Path, index: Path, task_id: str) -> dict[str, st
 def _project_guards(root: str | Path, tree: str, policy: dict[str, Any]) -> None:
     """Run preserved project validators against the exact candidate index.
 
-    ``pre_commit_hooks`` contains absolute executable paths. The installer must
-    identify non-Constellation hooks before replacing the native hooksPath.
-    Guards may inspect the worktree but must not alter candidate staged bytes.
+    The publication policy names the validators that the plumbing commit
+    must invoke. They may inspect the worktree and must preserve staged bytes.
     """
     hooks = _guard_paths(root, policy, 'pre-commit')
     if not hooks:
@@ -916,8 +928,13 @@ def check_outgoing(root: str | Path, local: str, remote: str,
     return commits
 
 
-def pre_push(root: str | Path, remote: str, url: str, lines: str, store: Any) -> None:
-    """Validate the exact ref update stream supplied by Git's pre-push hook."""
+def pre_push(root: str | Path, remote: str, url: str, lines: str, store: Any, *,
+             transport_hook: Path | None = None) -> None:
+    """Validate tracked ref updates and run the project's reviewed validators.
+
+    Before transport, Git runs its active hook with its own ref stream.
+    Run any additional validators required by the publication contract here.
+    """
     from .state import effective_policy
     approved = _approved(store, root)
     updates = [line.split() for line in lines.splitlines() if line.strip()]
@@ -953,12 +970,18 @@ def pre_push(root: str | Path, remote: str, url: str, lines: str, store: Any) ->
                               for path in _guard_paths(root, policy, event)}
             if record['publication'].get('guard_hashes', {}) != current_guards:
                 raise GitError('Project guards changed after review')
+    native = {transport_hook}
+    if transport_hook == LEGACY_HOOKS / 'pre-push' and preserved_hooks:
+        common = Path(_text(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+        native = {hook.resolve() for hook in _legacy_project_hooks(Path(root), common, 'pre-push')}
     for hook in sorted(preserved_hooks):
+        if hook.resolve() in native:
+            continue
         argv = _guard_command(root, hook)
         env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
         try:
             result = subprocess.run([*argv, remote, url], cwd=root, env=env,
-                                    input=lines.encode(), stdout=subprocess.PIPE,
+                                    input=lines.encode('utf-8', 'surrogateescape'), stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, timeout=120, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise GitError('Preserved pre-push guard failed or timed out') from exc
@@ -966,12 +989,59 @@ def pre_push(root: str | Path, remote: str, url: str, lines: str, store: Any) ->
             raise GitError('Preserved pre-push guard rejected publication')
 
 
-def pre_commit(root: str | Path, store: Any) -> None:
-    """Validate the configured snapshot automation or require managed commit."""
+def _legacy_project_hooks(root: Path, common_dir: Path, event: str) -> list[Path]:
+    """Find retained validators by the primary owner, including linked worktrees."""
+    from .projects import load_projects
+
+    projects = load_projects(LEGACY_HOOKS.parent)
+    project = next((row for row in projects if Path(row['root']) / '.git' == common_dir), {})
+    return _retained_hooks(root, project, event)
+
+
+def _active_pre_push(root: Path) -> Path | None:
+    """Find the executable Git will call with its actual remote and ref stream."""
+    name = _run(root, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push')
+    hook = Path(os.fsdecode(name.removesuffix(b'\n').removesuffix(b'\r')))
+    candidates = (hook, hook.with_suffix('.exe')) if IS_WINDOWS else (hook,)
+    return next((path.resolve() for path in candidates
+                 if path.is_file() and (IS_WINDOWS or os.access(path, os.X_OK))), None)
+
+
+def native_hook(root: Path, event: str, arguments: Sequence[str], updates: bytes | None) -> int:
+    """Forward an ordinary Git event from an existing Constellation installation.
+
+    Args:
+        root: Git's working directory for this hook invocation.
+        event: Either pre-commit or pre-push.
+        arguments: Arguments supplied by Git, including the push remote and URL.
+        updates: Original pre-push input, replayed byte for byte for each hook.
+            A pre-commit hook inherits Git's standard input.
+
+    Returns:
+        Zero when all retained validators succeed, or the first failure status.
+        Validators inherit Git's environment, including its selected index.
+    """
     from .monitor_gate import allow_snapshot
-    if allow_snapshot(Path(root)):
-        return
-    raise GitError('Use constellation commit so review and foreign staging are checked')
+
+    if event == 'pre-commit' and allow_snapshot(root):
+        return 0  # The enrolled monitor has its own exact-index receipt.
+    if event == 'pre-push':
+        # A tracked transport binds the destination supplied by Git. Consume
+        # the marker before forwarding to a validator that might call Git.
+        expected = os.environ.pop(REVIEWED_PUSH_TARGET, None)
+        if expected is not None and expected != _digest(list(arguments)):
+            raise GitError('Git selected a different destination for the reviewed push')
+    # A native caller may select a different owner with GIT_DIR or GIT_WORK_TREE.
+    # Keep those Git variables when discovering the owner and running its hooks.
+    common = subprocess.check_output([git_executable(project=root), 'rev-parse',
+                                      '--path-format=absolute', '--git-common-dir'], cwd=root)
+    common_dir = Path(os.fsdecode(common.removesuffix(b'\n').removesuffix(b'\r'))).resolve()
+    for hook in _legacy_project_hooks(root, common_dir, event):
+        command = _guard_command(root, hook)
+        result = subprocess.run([*command, *arguments], cwd=root, input=updates, check=False)
+        if result.returncode:
+            return result.returncode if result.returncode > 0 else 128 - result.returncode
+    return 0
 
 
 def remote_sha(root: str | Path, frozen: dict[str, str]) -> str | None:
@@ -1007,13 +1077,25 @@ def push(store: Any, task_id: str) -> str:
         _evidence_unchanged(task)
         old = remote_sha(root, frozen)
         if old != sha:
+            transport_hook = _active_pre_push(Path(root))
             pre_push(root, frozen['remote'], frozen['url'],
-                     f"refs/heads/{frozen['branch']} {sha} {frozen['ref']} {old or '0' * 40}", store)
+                     f"refs/heads/{frozen['branch']} {sha} {frozen['ref']} {old or '0' * len(sha)}\n",
+                     store, transport_hook=transport_hook)
             pub.update(status='push_pending', remote_before=old)
             store.save_locked(task)
             intent.update(phase='push_pending', remote_before=old)
             _atomic_json(journal_path, intent)
-            _run(root, 'push', '--no-follow-tags', frozen['remote'], f"{sha}:{frozen['ref']}", timeout=120)
+            # pre_push proved old is an ancestor of the literal sha, or checked
+            # its full history for a new branch. Bind that proof to the server's
+            # ref transaction: a concurrent reset or deletion must stop the push.
+            lease = f"--force-with-lease={frozen['ref']}:{old or ''}"
+            _target_current(root, frozen)
+            if _active_pre_push(Path(root)) != transport_hook:
+                raise GitError('Git pre-push configuration changed during validation')
+            expected = (_digest([frozen['remote'], frozen['url']])
+                        if transport_hook == LEGACY_HOOKS / 'pre-push' else None)
+            _run(root, 'push', '--no-follow-tags', lease, frozen['remote'],
+                 f"{sha}:{frozen['ref']}", timeout=120, reviewed_push_target=expected)
             if remote_sha(root, frozen) != sha:
                 raise GitError('Push returned without the expected remote SHA. Recover it first')
         intent['phase'] = 'verified'

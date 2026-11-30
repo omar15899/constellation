@@ -2,7 +2,7 @@
 
 Raíz: `/Users/omarkhalil/GitHub/IntelligenceLab`. Las rutas de este perfil se interpretan desde esa raíz.
 Las reglas de dominio se conservan; versiones y comandos se contrastan con los archivos actuales.
-La coordinación y publicación usan el único `constellation.py`.
+Usa Git directamente para commit y push. El flujo con registro de evidencias está disponible en `constellation.py`.
 
 ## Identidad
 
@@ -100,7 +100,7 @@ Use `docs/vault/decisions/ADR-0019-counterfactual-scm-dowhy-pyro.md` and `ADR-00
 
 ## Validation and publication
 
-The commands below are references, not automatic authorization. Create, change or run tests only when Omar explicitly requests them. Record permitted checks and independent review through Constellation; any test-dependent gate without authorized evidence remains unmet. Domain hooks are additional controls, not proof that the outer Constellation commit ran the required checks. No startup, documentation or skill workflow publishes automatically.
+The commands below are references, not automatic authorization. Create, change or run tests only when Omar explicitly requests them. For tracked tasks, record permitted checks and independent review through Constellation; any test-dependent gate without authorized evidence remains unmet. Domain hooks are additional controls, not proof that the outer Constellation commit ran the required checks. No startup, documentation or skill workflow publishes automatically.
 
 ## Reference commands
 
