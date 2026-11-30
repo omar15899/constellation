@@ -152,10 +152,10 @@ def instructions_document(text: str, source: Path) -> str:
     bootstrap = (
         '\n\n## GitHub Copilot CLI\n\n'
         'Use the native task tool for independent parallel work. Assign exclusive '
-        'paths, register the returned native identities before edits, and keep '
-        'reviewers separate from authors. Inherit the session model and reasoning '
+        'paths and keep reviewers separate from authors. Inherit the session '
+        'model and reasoning '
         'settings; respect the effective client and account concurrency limits. '
-        'Hooks guard supported operations and remind the coordinator of pending '
+        'Local edits use client permissions. Hooks remind the coordinator of pending '
         'work; they do not launch agents or certify correctness.\n\n'
         f'Read `{source / "profiles/copilot.md"}` for native discovery, hook '
         'limitations and the review workflow. User-level skills already shared '

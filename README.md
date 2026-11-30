@@ -156,14 +156,19 @@ and report the scope and limits of the evidence.
 
 Use native parallel agents for independent tasks with exclusive file ownership.
 After integration and permitted checks, reviewers inspect the same fingerprint.
-A finding's verifier differs from its author and discoverer. Hooks enforce
-supported scope controls and remind about pending work; they do not launch agents
-or guarantee correctness. Copilot reviewers have no edit, shell or delegation
+A finding's verifier differs from its author and discoverer. Hooks guard recognized shell commands and report pending tasks. Copilot reviewers have no edit, shell or delegation
 tool, and a worker's completion is a handoff rather than final approval.
 
 ## Work
 
-### Starting a change from a prompt
+### Local edits
+
+Use the native client to edit any file at any path the session and operating
+system allow, including files outside a Git checkout. Local editing needs no
+Constellation contract, author registration or ledger. A client running in
+YOLO mode uses its own permission settings.
+
+### Starting a repository change from a prompt
 
 In local Codex sessions, `UserPromptSubmit` gives the agent the Git workflow
 for changes to OmarOS and repositories in Omar's GitHub workspace. The agent
@@ -183,7 +188,7 @@ update, retain them and continue work compatible with the current checkout.
 Consultations and offline requests need no synchronization.
 
 In ChatGPT Work on the desktop, use a local-only thread with access to the
-target checkout, Constellation's ledger and Git. Local command hooks require
+target checkout. The tracked Git workflow also needs Git and the task ledger. Local command hooks require
 both orchestration and execution on the device. Review the new hook in
 `Settings > Hooks` on desktop or through `/hooks` in Codex CLI. The hook
 supplies the absolute interpreter and script paths for every Constellation
@@ -202,8 +207,8 @@ stay local, including new local knowledge notes saved with `save-note`.
 
 ### Saving local notes
 
-On macOS and Linux, create a new local Markdown note in OmarOS
-with UTF-8 content on stdin:
+On macOS and Linux, the optional `save-note` command creates a new local
+Markdown note in OmarOS from UTF-8 content on stdin.
 
 ```sh
 python3 constellation.py save-note 06_Knowledge_Base/Mathematics/Finance/new_note.md < new_note.md
@@ -218,8 +223,8 @@ Private ENGIE learning uses its dedicated capture workflow.
 ### Delivering local files with a read-only ledger
 
 On macOS or Linux, a request to deliver a new file or folder authorizes the
-local copy, including inside OmarOS. Run `deliver-local` directly in the
-session that has the files and can write the destination. For example, if a
+local copy, including inside OmarOS. The optional `deliver-local` command
+checks reservations before copying. For example, if a
 user asks for selected attachments in a new folder, prepare just those files
 in a temporary directory accessible to the session. For an archive, inspect
 the entries and extract the requested regular files inside that directory.
@@ -236,9 +241,9 @@ overlapping reservation stops the copy. The operation is local and uses
 the session's own filesystem permissions. A later publication follows the
 owner's ordinary reviewed workflow.
 
-### Editing and publishing
+### Tracking a task and publishing
 
-For other edits and publication, read the owner's profile and open a contract
+To publish through Constellation or explicitly track a local task, read the owner's profile and open a contract
 with **exact file paths** and real native author IDs. One contract per Git
 owner permits work in several repositories without sharing indexes.
 
@@ -275,7 +280,7 @@ its local branch or the exact same remote ref.
 When hooks supply a UUID and the catalog supplies a canonical name,
 `actor_sessions` associates them within the task. This is routing, not
 authentication. `session_id` identifies the parent and `agent_id` the child;
-Copilot uses the corresponding camelCase fields. Register both before editing.
+Copilot uses the corresponding camelCase fields. Record both for tracked tasks.
 Reviews contain `reviewer`, `evidence`, `verdict` and `expected_fingerprint`, read
 before review. Reviewers differ from authors and the coordinator. Later changes
 to content or evidence invalidate approval.
@@ -288,8 +293,7 @@ native tool, not an inherited environment ID. Private records live under
 `%LOCALAPPDATA%\Constellation` on Windows. They contain neither conversations nor
 tool output.
 
-Shared hooks inspect structured edits and recognized destructive commands.
-They cannot isolate arbitrary shell writes. Stop hooks report pending work
+Shared hooks leave file edits to the client and inspect recognized shell commands. Stop hooks report pending work
 without inventing completion. Git controls the candidate tree, outgoing commits
 and exact destination. Publication preserves foreign staged work and confirms
 the remote SHA. Recorded identities enforce declared independence; they neither

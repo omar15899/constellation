@@ -118,9 +118,11 @@ def settings_document(text: str, source: Path, *, global_hooks: bool,
                 'args': [*command, 'hook', action],
                 'timeout': 10,
             }
+            group: dict[str, Any] = {'hooks': [handler]}
             if event == 'PreToolUse':
+                group['matcher'] = 'Bash|PowerShell'
                 handler['onFailure'] = 'block'
-            groups.setdefault(event, []).append({'hooks': [handler]})
+            groups.setdefault(event, []).append(group)
     if groups:
         updated['hooks'] = groups
     elif 'hooks' in updated and original.get('hooks'):

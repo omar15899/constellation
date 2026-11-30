@@ -1,9 +1,8 @@
-"""Translate Copilot CLI events into Constellation's existing scope controls.
+"""Translate Copilot CLI events into shell checks and task reminders.
 
 The native client runs agents and owns permissions. This adapter neither launches
-agents nor runs tests. It never reads transcripts or stores hook input. Unknown
-tools retain native permission handling; known writes with unknown shapes fail
-closed. Shell execution remains outside the structured-write guarantee.
+agents nor runs tests. It never reads transcripts or stores hook input. File edits
+retain native permission handling.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from . import hooks
 from .state import Store
 
 EVENTS = frozenset({'sessionStart', 'subagentStart', 'preToolUse', 'agentStop', 'subagentStop'})
-WRITE_TOOLS = frozenset({'create', 'edit', 'apply_patch', 'str_replace_editor'})
 SHELL_TOOLS = frozenset({'bash', 'powershell'})
 
 
@@ -47,61 +45,31 @@ def _arguments(value: Any) -> Mapping[str, Any]:
     return value
 
 
-def _target(arguments: Mapping[str, Any]) -> str:
-    """Accept known target aliases only when they agree on the exact path."""
-    paths = [arguments[key] for key in ('path', 'file_path', 'filePath') if key in arguments]
-    if (not paths or not all(isinstance(path, str) and path for path in paths)
-            or any(path != paths[0] for path in paths)):
-        raise ValueError('Missing or conflicting structured edit target')
-    return paths[0]
-
-
 def pre_tool(payload: Mapping[str, Any], store: Store | None = None) -> dict[str, Any]:
-    """Apply existing scope rules without approving native permissions.
+    """Check Copilot shell commands and defer all file edits to the client.
 
     Args:
         payload: A camelCase Copilot preToolUse event.
-        store: Optional shared ledger; the normal private store is used otherwise.
+        store: Optional ledger retained for callers of the hook API.
 
     Returns:
-        A native denial, or an empty object preserving the client's permission
-        flow. Argument aliases are compatibility handling, not a complete tool
-        schema: GitHub documents toolArgs as an unknown value.
+        A native denial for a blocked shell command or malformed event, or an
+        empty object preserving the client's permission flow.
     """
     tool = payload.get('toolName')
     if not isinstance(tool, str) or not tool:
         return _deny('Missing native toolName')
-    if tool not in WRITE_TOOLS | SHELL_TOOLS:
+    if tool not in SHELL_TOOLS:
         return {}
     try:
-        value = payload.get('toolArgs')
-        if tool == 'apply_patch':
-            # The common parser validates every target, including both sides of
-            # a move. Never fall back to extracting a single filename from text.
-            arguments = value if isinstance(value, str) and value.lstrip().startswith('*** Begin Patch') else _arguments(value)
-            normalized = {**_identity(payload), 'tool_name': 'apply_patch', 'tool_input': arguments}
-        elif tool in SHELL_TOOLS:
-            arguments = _arguments(value)
-            command = arguments.get('command')
-            if not isinstance(command, str):
-                raise ValueError('Shell tool lacks a command string')
-            normalized = {'tool_name': 'bash', 'tool_input': {'command': command}}
-        else:
-            arguments = _arguments(value)
-            # A view operation must remain read-only. Unknown editor operations
-            # are treated as writes and still require the exact assigned path.
-            if tool == 'str_replace_editor' and arguments.get('command') == 'view':
-                return {}
-            normalized = {**_identity(payload), 'tool_name': 'write' if tool == 'create' else 'edit',
-                          'tool_input': {'file_path': _target(arguments)}}
-        result = hooks.pre_tool(normalized, store)
-        decision = result.get('hookSpecificOutput', {})
-        if decision.get('permissionDecision') == 'deny':
-            return {'permissionDecision': 'deny',
-                    'permissionDecisionReason': decision['permissionDecisionReason']}
-        return {}
-    except (ValueError, TypeError, KeyError):
-        return _deny('Cannot interpret this known write or shell operation; inspect its native schema and declared scope.')
+        arguments = _arguments(payload.get('toolArgs'))
+    except (ValueError, TypeError):
+        return _deny('Cannot interpret the native shell arguments.')
+    command = arguments.get('command')
+    if not isinstance(command, str):
+        return _deny('Shell tool lacks a command string')
+    reason = hooks.destructive_command_reason(command)
+    return _deny(reason) if reason else {}
 
 
 def _pending(payload: Mapping[str, Any], store: Store | None) -> list[dict[str, Any]]:
@@ -121,16 +89,13 @@ def start_context(payload: Mapping[str, Any], *, subagent: bool = False,
     """Provide a short workflow reminder without inspecting a user's prompt."""
     source = Path(__file__).resolve().parents[1]
     context = (f'Constellation source: {source}. Read its README and the applicable project profile. '
-               'Use native agents for independent work; assign exact paths and register returned native IDs '
-               'before editing. Inherit the session model and effort. Make the smallest complete change. '
+               'Edit requested files directly using native permissions. Local edits require no task registration. '
+               'Use native agents for independent work. Inherit the session model and effort. '
                'Follow the shared engineering rules for readable code and focused testing. '
                'Use independent read-only review and state the limits of static evidence. '
                'Do not read or archive transcripts for this workflow.')
     if subagent:
-        # subagentStart names the role but does not guarantee the child's native
-        # ID. Only the coordinator can register the returned execution identity.
-        return {'additionalContext': context + ' Wait for the coordinator to register your identity and ownership. '
-                'Return files, findings, evidence and limits; the coordinator integrates and records review.'}
+        return {'additionalContext': context + ' Return files, findings, evidence and limits to the coordinator.'}
     tasks = _pending(payload, store)
     if tasks:
         context += ' Resume associated local tasks: ' + _task_names(tasks) + '.'
@@ -187,7 +152,7 @@ def main(event: str, stdin: TextIO | None = None) -> int:
             result = subagent_stop(payload)
     except (ValueError, OSError, KeyError, TypeError):
         if event == 'preToolUse':
-            result = _deny('Malformed hook input or unavailable scope evidence')
+            result = _deny('Malformed native hook input')
         else:
             result = {}
             print('Constellation could not inspect this lifecycle event; no completion is certified.', file=sys.stderr)

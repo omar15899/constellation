@@ -34,20 +34,12 @@ investigación abierta. Lecturas de papers van en
 `15_Reading_and_Learning/Papers/`; reflexiones en `01_Daily_Life/Reflections/`.
 
 Decide estructura, metadatos y enlaces antes de redactar, y verifica sus destinos.
-Para guardar una nota Markdown local nueva en `06_Knowledge_Base/` en macOS o
-Linux, usa `constellation.py save-note RUTA < nota.md`. La ruta es relativa al
-vault registrado y la carpeta ya debe existir. Este comando revisa las reservas
-activas con acceso de lectura al registro compartido. Aplica el contrato habitual
-para editar notas existentes o publicar, y el flujo privado para ENGIE/Private.
-
-Para entregar localmente un archivo o una carpeta nuevos en macOS o Linux,
-usa directamente `constellation.py deliver-local RAIZ ORIGEN DESTINO`.
-La petición de entrega de Omar ya autoriza la copia aunque el registro
-compartido sea de solo lectura. Selecciona la raíz Git propietaria y un
-destino relativo cuya carpeta padre exista. Para un conjunto de adjuntos,
-prepara los archivos solicitados en una carpeta temporal accesible al hilo
-y úsala como origen. Para la copia local de archivos ya preparados, basta
-como traza confirmar en la respuesta el destino y el número de archivos entregados.
+Puedes crear, editar o entregar los archivos solicitados directamente con los
+permisos del cliente. En macOS y Linux, `constellation.py save-note` y
+`constellation.py deliver-local` permiten comprobar reservas cuando se desea
+esa comprobación. Conserva el flujo privado de ENGIE/Private y el contrato
+habitual de publicación. Para la copia local de archivos ya preparados, basta
+como traza confirmar el destino y el número de archivos entregados.
 
 No generes una nota, tarea o informe de conocimiento por una explicación pedida
 en conversación. La creación o modificación sustantiva de contenido deja una traza breve en

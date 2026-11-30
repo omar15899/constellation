@@ -1,7 +1,7 @@
 # Claude with Constellation
 
 Claude runs the tools and native subagents. Constellation supplies the shared
-instructions, eight agent definitions, skills, edit guards and reviewed Git
+instructions, eight agent definitions, skills and the reviewed Git
 workflow. Each machine uses its local Constellation checkout as the source.
 
 ## What belongs where
@@ -35,11 +35,11 @@ Read the project's profile and applicable local `AGENTS.md` before changes.
 Use Claude's native Agent tool for independent work, and record the returned
 agent ID. A role name (`agent_type`) is not the unique running agent ID
 (`agent_id`). The parent `session_id` is separate. Bind observed routing IDs to
-the recorded native identity before editing; never substitute an inherited
-environment variable as proof of identity.
+the recorded native identity for tracked tasks. Local edits use Claude’s native
+permissions and can proceed directly at any client-writable path.
 
 The [common workflow](../README.md#work) defines `begin`, `check`, `review`,
-`commit`, `push`, `recover` and `finish`. Keep one task per Git owner and assign
+`commit`, `push`, `recover` and `finish`. For tracked work, keep one task per Git owner and assign
 exact files. Independent reviewers quote the current candidate fingerprint.
 Use Constellation for commits and pushes; native hooks do not authorize an
 automatic pull, commit or push. Domain preflight checks remain project-owned.
@@ -49,11 +49,10 @@ outer `constellation.py commit` command; preserved Git validators and explicit
 candidate checks carry that obligation. A retained script alone is not proof
 that it ran against the candidate.
 
-Two user-level hooks call the same engine as Codex: `PreToolUse` checks declared
-structured edits and known destructive commands; `Stop` reports unfinished work
-with one bounded continuation. Claude's `NotebookEdit` is a structured edit too.
-These guards cannot isolate arbitrary shell programs. Native permissions and
-the exact Git publication checks remain separate controls.
+Two user-level hooks call the same engine as Codex. `PreToolUse` checks known
+shell commands. Claude handles file and notebook edit permissions. `Stop`
+reports unfinished tasks with one bounded continuation. The Git publication
+checks apply to the exact candidate and destination.
 For project command filters, native `matcher` selects the tool name; a handler's
 `if` selects its arguments, for example `matcher: "Bash"` with
 `if: "Bash(git commit*)"`. Historical skill stage names describe responsibilities;

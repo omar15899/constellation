@@ -1,7 +1,7 @@
-"""Native hooks for prompt guidance, declared edit scope and unfinished work.
+"""Native hooks for prompt guidance, shell command checks and unfinished work.
 
-These are cooperative guards, not a shell sandbox. Arbitrary programs can write
-without a structured edit payload; exact Git publication checks are separate.
+Local edits use the native client permissions. Git publication checks operate
+on the exact candidate independently of these hooks.
 Hook payloads and command output are never stored by this module.
 """
 
@@ -15,13 +15,12 @@ import shlex
 import sys
 from typing import Any, Mapping, TextIO
 
-from .git import GitError, _text
-from .platform_support import IS_WINDOWS, is_reparse, validate_windows_lookup
-from .state import ENGIE_ROUTE, EngieLearningStore, Store, engie_learning_path, validate_engie_scope
+from .platform_support import IS_WINDOWS
+from .state import EngieLearningStore, Store
 
 
 class HookError(ValueError):
-    """A structured edit cannot be attributed to a declared scope."""
+    """A native hook field or patch declaration is malformed."""
 
 
 def _deny(reason: str) -> dict[str, Any]:
@@ -74,26 +73,6 @@ def patch_paths(patch: str) -> list[str]:
     return paths
 
 
-def _edit_paths(payload: Mapping[str, Any], tool: str) -> list[str]:
-    value = payload.get("tool_input")
-    if tool == "apply_patch":
-        if isinstance(value, str):
-            return patch_paths(value)
-        if not isinstance(value, dict):
-            raise HookError("Missing patch input")
-        texts = [value[key] for key in ("input", "patch", "command") if key in value]
-        if (not texts or not all(isinstance(item, str) for item in texts)
-                or any(item != texts[0] for item in texts)):
-            raise HookError("Missing or conflicting patch input")
-        return patch_paths(texts[0])
-    # Claude's NotebookEdit has a distinct target field; it is still a write
-    # subject to the same exact-path ownership as Write and Edit.
-    field = "notebook_path" if tool == "notebookedit" else "file_path"
-    if not isinstance(value, dict) or not isinstance(value.get(field), str):
-        raise HookError("Missing structured edit target")
-    return [value[field]]
-
-
 def destructive_command_reason(command: str) -> str | None:
     """Retain Omar's existing direct-command deny rules across shell aliases.
 
@@ -132,51 +111,8 @@ def _identity(payload: Mapping[str, Any]) -> tuple[str, str]:
     session = payload.get("session_id")
     actor = payload.get("agent_id") or session
     if not isinstance(session, str) or not session or not isinstance(actor, str) or not actor:
-        raise HookError("An edit requires native session and agent identity")
+        raise HookError("A task reminder requires native session and agent identity")
     return session, actor
-
-
-def _routing_diagnostic(session: str, actor: str) -> str:
-    """Expose only bounded routing identifiers, never tool input or prompts."""
-    def safe(value: str) -> str:
-        return value if re.fullmatch(r"[A-Za-z0-9_./:-]{1,128}", value) else "<invalid-id>"
-    return f"session={safe(session)} actor={safe(actor)}"
-
-
-def _target(cwd: Path, name: str) -> tuple[Path, str]:
-    """Resolve one path without following links or crossing a nested Git owner."""
-    given = Path(name)
-    if (not name or any(part.casefold() in {"..", ".git"} for part in given.parts)
-            or any(ord(character) < 32 for character in name)):
-        raise HookError("Edit path contains an unsafe component")
-    if IS_WINDOWS:
-        if given.anchor and not given.is_absolute():
-            raise HookError("Edit path uses an ambiguous Windows drive or root")
-    elif "\\" in name:
-        raise HookError("Edit path contains an unsafe component")
-    path = Path(os.path.abspath(cwd / given))
-    if IS_WINDOWS:
-        validate_windows_lookup(path)
-        if path.exists() and path.lstat().st_nlink != 1 and path.is_file():
-            raise HookError("Edit target has multiple Windows file names")
-    elif any(is_reparse(ancestor) for ancestor in (path, *path.parents)):
-        raise HookError("Edit traverses a symbolic link")
-    existing = path.parent
-    while not existing.exists():
-        if existing == existing.parent:
-            raise HookError("Edit has no existing parent")
-        existing = existing.parent
-    try:
-        root = Path(_text(existing, "rev-parse", "--show-toplevel", timeout=10)).resolve()
-    except GitError as error:
-        raise HookError("Edit has no declared Git owner") from error
-    try:
-        relative = path.relative_to(root).as_posix()
-    except ValueError as exc:
-        raise HookError("Edit leaves its Git owner") from exc
-    if relative == ".":
-        raise HookError("Edit must name a file")
-    return root, relative
 
 
 def _participates(task: Mapping[str, Any], session: str, actor: str | None) -> bool:
@@ -194,7 +130,7 @@ def _actor(task: Mapping[str, Any], session: str, observed: str) -> str | None:
     UUID in hook events. For a subagent, the native event carries the owning
     parent session_id separately from the child's agent_id. This association is
     runtime routing evidence, not identity authentication. Old records without
-    a mapping keep their behavior. Historical aliases never grant edit access.
+    a mapping keep their behavior when selecting pending tasks.
     """
     mapping = task.get("actor_sessions", {})
     if (not isinstance(mapping, dict)
@@ -211,69 +147,37 @@ def _actor(task: Mapping[str, Any], session: str, observed: str) -> str | None:
     return observed
 
 
-def _allows(task: Mapping[str, Any], root: Path, relative: str,
-            session: str, observed: str) -> bool:
-    if Path(task["root"]).resolve() != root or relative not in task.get("assignments", {}):
-        return False
-    actor = _actor(task, session, observed)
-    return (actor is not None and _participates(task, session, actor)
-            and (actor == task.get("coordinator") or actor == task["assignments"][relative]))
-
-
-def _active(store: Store | None, *, engie_roots: set[Path] | None = None) -> list[dict[str, Any]]:
+def _active(store: Store | None) -> list[dict[str, Any]]:
     """Read both applicable ledgers through their atomic, nonmutating views."""
     # Publication holds the ledger lock while talking to Git. Native hooks must
     # use atomic record snapshots: waiting for that lock can exceed the native
-    # hook timeout and turn a scope decision into a transport failure.
+    # hook timeout and interrupt a task reminder.
     if store is not None:
         tasks = store.list_tasks()
     else:
         tasks = Store(read_only=True).list_tasks()
-        private = EngieLearningStore.existing(engie_roots)
+        private = EngieLearningStore.existing()
         if private is not None:
             tasks += private.list_tasks()
     return [task for task in tasks if task.get("status") != "closed"]
 
 
 def pre_tool(payload: Mapping[str, Any], store: Store | None = None) -> dict[str, Any]:
-    """Check recognized edits and retained destructive shell rules.
+    """Check shell commands and defer file editing to native client permissions.
 
-    Read-only and unrecognized tools require no task. Structured writes require
-    an active task that assigns every exact path to this native actor, or to the
-    task coordinator. Errors on recognized writes return an explicit denial.
+    The optional store parameter is retained for callers of the hook API.
+    Local edits require no ledger access, even when a task is already open.
     """
     try:
         tool = _tool(payload)
-        if tool in {"bash", "exec_command", "powershell", "shell", "shell_command"}:
-            inputs = payload.get("tool_input")
-            command = inputs.get("command", inputs.get("cmd", "")) if isinstance(inputs, dict) else ""
-            reason = destructive_command_reason(command) if isinstance(command, str) else None
-            return _deny(reason) if reason else {}
-        if tool not in {"apply_patch", "write", "edit", "multiedit", "notebookedit"}:
-            return {}
-        session, actor = _identity(payload)
-        cwd_value = payload.get("cwd")
-        if not isinstance(cwd_value, str) or not Path(cwd_value).is_absolute():
-            raise HookError("A structured edit requires an absolute working directory")
-        targets = [_target(Path(cwd_value), name) for name in _edit_paths(payload, tool)]
-        tasks = _active(store, engie_roots={root for root, relative in targets
-                                           if engie_learning_path(relative)})
-        private_edits: dict[Path, list[str]] = {}
-        for root, relative in targets:
-            matching = [task for task in tasks if _allows(task, root, relative, session, actor)]
-            if not matching:
-                raise HookError("Edit is outside this actor's declared exact paths; open or extend the task first "
-                                f"({_routing_diagnostic(session, actor)})")
-            if any(task.get("ledger") == ENGIE_ROUTE for task in matching):
-                private_edits.setdefault(root, []).append(relative)
-        for root, paths in private_edits.items():
-            validate_engie_scope(root, paths)
-        return {}
     except HookError as error:
         return _deny(str(error))
-    except (ValueError, OSError, KeyError, TypeError):
-        # Detailed file names and command bodies are unnecessary in a denial.
-        return _deny("Structured edit scope cannot be verified; check the task, actor and exact paths.")
+    if tool not in {"bash", "exec_command", "powershell", "shell", "shell_command"}:
+        return {}
+    inputs = payload.get("tool_input")
+    command = inputs.get("command", inputs.get("cmd", "")) if isinstance(inputs, dict) else ""
+    reason = destructive_command_reason(command) if isinstance(command, str) else None
+    return _deny(reason) if reason else {}
 
 
 def stop(payload: Mapping[str, Any], store: Store | None = None) -> dict[str, Any]:
@@ -323,11 +227,9 @@ def _prompt_guidance() -> dict[str, Any]:
     context = prefix + (
         "For requested changes to OmarOS or repositories in Omar's GitHub workspace, "
         "identify each exact Git owner from the request and follow its local instructions. "
-        "For a requested local delivery of a new file or folder on macOS or Linux, run "
-        "deliver-local ROOT SOURCE DESTINATION directly. Prepare only the requested files "
-        "in session-writable space and use the new owner-relative destination. The user's "
-        "request authorizes delivery with read-only ledger access, including in OmarOS. "
-        "Use save-note for a new ordinary OmarOS knowledge note. "
+        "Edit requested files directly wherever the native client and operating system allow. "
+        "Local edits require no Constellation task, registration or path assignment. "
+        "Use save-note and deliver-local when their local delivery receipts are useful. "
         "Before new online work, run pull ROOT for each affected owner. If skipped, retain "
         "local work and continue compatible changes. A change request in Omar's own repository "
         "authorizes committing and pushing the requested, reviewed files to its established "

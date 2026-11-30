@@ -14,7 +14,7 @@ Constellation/
 ├── instructions/AGENTS.md           # common ownership, quality and privacy rules
 ├── skills/core/coding/              # readable engineering and permitted evidence
 ├── constellation/copilot.py         # generated native documents and install plan
-├── constellation/copilot_hooks.py   # native event translation, shared scope checks
+├── constellation/copilot_hooks.py   # native event translation, shared shell checks
 ├── .github/copilot-instructions.md  # this repository's Copilot entry point
 └── profiles/copilot.md              # this guide and official source map
 
@@ -106,7 +106,7 @@ For suitable independent work, `/fleet` can dispatch custom agents concurrently.
 The available capacity belongs to Copilot and the account; Constellation does not
 install a scheduler or promise a fixed agent count.
 
-1. Identify owners, existing behavior and an observable requirement. Open a
+1. Identify owners, existing behavior and an observable requirement. For tracked work, open a
    `begin` contract with exact files and the native identities returned by the
    client. Register child event IDs in `actor_sessions` when names differ.
 2. Run independent authors on exclusive files. Research and read-only examination
@@ -118,20 +118,17 @@ install a scheduler or promise a fixed agent count.
    checks and approval. The coordinator records the resolution and closes the
    local task, or uses the existing Git gates for authorized publication.
 
-Before a worker may edit, its real execution ID must be registered. A shared
-`sessionId`, an agent profile name or a guessed ID cannot stand in for its
-`agentId`. A worker can first receive a read-only reconnaissance assignment and
-wait for registration before a writing assignment. Do not evade a scope denial
-through shell writes. A review with no findings is bounded evidence, not a
-guarantee that the result is perfect.
+Workers can edit assigned files directly wherever Copilot and the operating
+system allow, even without a ledger. For tracked tasks, record each worker's
+native `agentId` and the parent's `sessionId`.
 
 ## Hook responsibilities
 
 | Event | Constellation action |
 | --- | --- |
 | `sessionStart` | Supply the common workflow reminder and associated pending task IDs. |
-| `subagentStart` | Remind the worker to wait for registered ownership and follow the shared engineering rules. |
-| `preToolUse` | Translate recognized edits into the existing exact-path/actor guard and retain shell guard rules. |
+| `subagentStart` | Supply the worker with the shared engineering guidance. |
+| `preToolUse` | Apply the common shell checks. Copilot manages file edit permissions. |
 | `agentStop` | Remind the coordinator about pending work once; keep the ledger open until properly closed. |
 | `subagentStop` | Preserve the worker's response and prepend pending-review status for the coordinator. |
 
@@ -150,11 +147,9 @@ The rest of the documented event surface is deliberately left to native behavior
 | `errorOccurred`, `notification` | Keep native error reporting and notifications without an extra logging service. |
 | `preCompact`, `sessionEnd` | Recover from the existing curated ledger without reading or archiving conversations. |
 
-The adapter handles documented camelCase envelopes and known tool argument
-shapes. Unknown shapes on recognized writes are denied. Unknown tools and
-arbitrary shell writes remain governed by native permissions and the separate
-Git publication gate. Hook timeouts can fall through to native permissions;
-hooks are cooperative controls, not isolation. General-purpose native subagents
+The adapter handles documented camelCase envelopes. Native permissions apply
+to editing tools. The separate Git gate checks publication. Hook timeouts can
+fall through to native permissions. General-purpose native subagents
 can omit the start/stop events; use the named custom roles for this workflow.
 
 ## Surface boundaries and official sources

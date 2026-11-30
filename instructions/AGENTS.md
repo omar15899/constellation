@@ -79,7 +79,7 @@
 
 ## Persistent progress and personal journal
 
-- For substantial work, maintain curated objectives, current state, decisions,
+- For substantial work tracked through Constellation, maintain curated objectives, current state, decisions,
   findings, evidence, unresolved issues and next steps in the existing
   Constellation workflow. Record meaningful milestones and read them on resume;
   small tasks do not need a second lifecycle or a progress ceremony.
@@ -120,21 +120,16 @@ its README and the applicable `profiles/` entry before changing a registered
 project. Run its `constellation.py` with Python 3.11 or later. Use
 `python3 constellation.py` from the checkout on macOS or Linux and
 `py -3 .\constellation.py` from PowerShell on Windows.
-Consultations require no task record. On macOS and Linux, use `save-note` for a
-new ordinary local Markdown note in OmarOS's knowledge base. The command checks
-ownership against the existing shared ledger using read access.
+Make authorized local edits directly with the native client's tools, anywhere
+the client and operating system permit. This includes new files, existing
+files, registered projects and paths outside Git. Direct edits and local
+deliveries require no Constellation task, ledger access or actor registration.
+On macOS and Linux, `save-note` and `deliver-local` remain available when
+reservation checks are desired.
 
-For a requested local delivery of a new file or folder on macOS or Linux,
-use `deliver-local ROOT SOURCE DESTINATION` directly. This includes registered
-projects such as OmarOS when the session can write the destination and can
-only read the shared ledger. The request to deliver the files is sufficient
-authorization. Prepare the requested contents in a session-writable directory
-and select the exact Git owner and a new owner-relative name under an existing
-directory. The command checks reservations using the existing ledger and
-creates the local delivery. Publication uses its usual contract.
-
-Other changes require a `begin` contract with exact paths, real native author IDs, an observable
-requirement and checks, subject to the independent-repository exception below.
+For publication through Constellation, open a `begin` contract with exact
+paths, native author IDs, an observable requirement and checks. The
+independent-repository publication exception follows.
 
 When the shared ledger is read-only, Omar may expressly authorize a specific
 delivery in an independent, unregistered Git repository using its native Git
@@ -151,7 +146,7 @@ approval blocks the operation, report the blocker.
 Use the active client's native subagents for independent work; assign exclusive
 paths and record the IDs returned by its native tool. A child's environment can
 inherit its parent's thread ID; do not use that variable as proof of identity.
-The coordinator registers the returned ID before the author edits.
+For a tracked task, the coordinator records the returned IDs in its contract.
 When native hook events use a session UUID, bind it to that native name in the
 task's `actor_sessions`. Environment values may supply routing metadata only;
 they never replace the name returned by the native tool. A mismatch must block.

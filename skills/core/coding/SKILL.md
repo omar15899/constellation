@@ -35,7 +35,7 @@ authorized publication.
 Delegate independent work through the client's native agents with exclusive
 file ownership, acceptance criteria, and sufficient context. Inherit the
 selected model and reasoning effort within the client's effective limits.
-Register returned native identities before edits. If a role is unavailable,
+For tracked tasks, record the returned native identities. If a role is unavailable,
 supply its instructions to an available native agent. The roles for
 [implementation](../../../agents/coder.toml),
 [investigation](../../../agents/researcher.toml),

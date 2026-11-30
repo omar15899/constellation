@@ -71,7 +71,7 @@ decisions, evidence, and outstanding work in the existing task ledger.
 
 Delegate independent tasks with exclusive paths and a clear result. Use native
 agents, inherit the selected model and reasoning effort, and respect the
-client's actual capacity. Register native identities before edits. Authors
+client's actual capacity. Record native identities for tracked tasks. Authors
 preserve others' changes and leave integration and publication to the
 coordinator.
 
