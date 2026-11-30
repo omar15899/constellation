@@ -6,10 +6,8 @@ landed, and recorded.
 
 ## Hard rules
 
-1. **One commit per repo.** Each repository is its own Git owner and
-   Constellation task. Use the common `commit` and `push` entry points.
-   Never invoke `git commit` across repos in a single call. Each commit
-   is atomic within its repo.
+1. **One commit per repo.** Use each Git owner's workflow. Independently
+   verify the reviewed paths, destination and resulting commit at each remote.
 2. **Tier order for landings.** Land Tier 0 first, then 1, 1.5, 2,
    2.5, 3, UI. The opposite order produces a broken intermediate state
    on `main` for every consumer.
@@ -32,12 +30,9 @@ landed, and recorded.
    that is expected. Merge in tier order.
 6. **No `--no-verify`.** The pre-commit gate of each lab is
    authoritative for that lab.
-7. **No `--force` to `main`.** Constellation hub does not authorise
-   force-pushes to any main branch.
+7. **No `--force` to `main`.**
 
 ## Commit message style
-
-Inherits from `~/GitHub/Constellation/instructions/AGENTS.md`:
 
 - Present tense, plain English.
 - No AI attribution.
@@ -77,16 +72,13 @@ If the active coordinator is interrupted:
 
 - Per-repo commits that landed remain (no rollback).
 - Per-repo branches that were created remain (no cleanup unless asked).
-- The coordinator records a curated checkpoint in the private Constellation
-  task ledger. Resume with `constellation.py status` and `recover` for the
-  specific owner; do not create a second orchestration state file.
+- On resumption, inspect each owner’s current branch, reviewed commit and
+  destination ref before continuing. Keep private evidence local.
 
 ## What never gets committed across repos
 
 - A single commit containing files from more than one repo (impossible
   in practice, but worth stating).
-- Hub control-plane updates bundled with a lab's code edits. The hub is its
-  own `constellation` repository and receives its own scoped commit when
-  authorized.
+- Workspace configuration bundled with a lab's code edits.
 - Vault-side updates bundled with `~/GitHub/` work. Vault commits are
   recorded inside `~/OmarOS/`'s git history, never in a lab.

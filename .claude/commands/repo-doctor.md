@@ -3,8 +3,7 @@ name: repo-doctor
 description: Inspect project state, native loading and relevant checks without edits.
 ---
 
-Read `/Users/omarkhalil/GitHub/Constellation/README.md` and the current task/profile.
-Use `/Users/omarkhalil/GitHub/Constellation/constellation.py` with native session and author identities.
-For inspection, use status and relevant project checks; do not mutate or publish.
-For authorized publication, use begin, check, independent review, commit, push and finish.
-Report evidence and exact remote branch/SHA. Do not infer scientific validity from Git checks.
+Read the workspace and repository AGENTS.md files. Use
+`python3 ~/GitHub/.claude/scripts/doctor.py --repo ROOT` to inspect the project.
+Report local files, configured tools and upstream separately from observed
+execution or verified remote state. Keep the inspection read-only.

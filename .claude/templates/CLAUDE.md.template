@@ -1,10 +1,6 @@
-@/Users/omarkhalil/GitHub/Constellation/instructions/AGENTS.md
-@/Users/omarkhalil/GitHub/Constellation/profiles/<PROJECT_PROFILE>.md
-
 # <REPO_NAME>
 
-Replace placeholders and keep only project-specific navigation. Shared
-instructions, native roles and installation belong in Constellation.
+Replace placeholders with project-specific navigation.
 
 ## Mission and perimeter
 
@@ -17,9 +13,9 @@ instructions, native roles and installation belong in Constellation.
 
 ## Read before changing this project
 
-1. The applicable local `AGENTS.md`, shared instructions and project profile.
+1. The applicable local `AGENTS.md`.
 2. The current owner documentation for the affected behavior.
-3. For cross-repository work, `~/GitHub/Constellation/profiles/workspace.md`
+3. For cross-repository work, `~/GitHub/AGENTS.md`
    and the applicable tier/perimeter policy.
 
 ## Implementation and checks
@@ -29,8 +25,7 @@ instructions, native roles and installation belong in Constellation.
 - Existing checks: <relevant commands and when they apply>.
 - Tier contract, if applicable: `.importlinter`.
 
-Register exact owned paths and applicable required checks through the common
-workflow. Create, change or run tests only when Omar explicitly requests them;
+Establish the exact owned paths and applicable checks. Create, change or run tests only when Omar explicitly requests them;
 keep an unmet required gate visible. Preserve foreign changes and indexes.
 Cross-repository work uses each actual Git owner and its publication contract.
 
@@ -38,7 +33,7 @@ Cross-repository work uses each actual Git owner and its publication contract.
 
 The peer registry is `~/GitHub/.claude/registry/repos.yaml`; inspect actual
 Git ownership and current dependencies rather than treating the registry as
-proof of readiness. Read the workspace profile for dependency and status
+proof of readiness. Read the workspace instructions for dependency and status
 inspection. Update owner navigation only when the scoped change needs it.
 
 <Add concise project-specific references; remove this placeholder.>

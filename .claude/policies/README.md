@@ -1,6 +1,6 @@
 # `~/GitHub/.claude/policies/`
 
-The doctrine layer of the constellation hub. Every cross-repo agent,
+The workspace doctrine. Every cross-repo agent,
 skill, and hook reads these before acting on ambiguous cases.
 
 | Policy                          | Topic                                                        |
@@ -27,11 +27,9 @@ When two policies appear to disagree:
 Load policies relevant to the task, without copying them into every skill.
 A session that picks up a non-trivial request:
 
-1. Reads the kernel (`~/GitHub/Constellation/README.md`).
-2. Declares exact paths and native authors with `constellation.py begin`.
-3. Reads the relevant policy from this directory if the request
-   touches it.
-4. Acts.
+1. Reads the workspace and repository instructions.
+2. Establishes the affected Git owners and exact paths.
+3. Reads the relevant policies before making changes.
 
 Policies here are short and pointed by design. If a policy needs to
 be longer, the topic probably needs to be split.
