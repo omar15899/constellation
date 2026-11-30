@@ -113,7 +113,7 @@ def main() -> int:
     check.add_argument('argv', nargs=argparse.REMAINDER)
     hook = commands.add_parser('hook')
     hook.add_argument('--client', choices=('shared', 'copilot'), default='shared')
-    hook.add_argument('event', choices=('pre-tool', 'stop', 'prompt-submit', 'sessionStart',
+    hook.add_argument('event', choices=('pre-tool', 'stop', 'prompt-submit', 'review-prompt', 'sessionStart',
                                       'subagentStart', 'preToolUse', 'agentStop', 'subagentStop'))
     git_hook = commands.add_parser('git-hook')
     git_hook.add_argument('event', choices=('pre-commit', 'pre-push'))

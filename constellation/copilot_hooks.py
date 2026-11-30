@@ -86,17 +86,35 @@ def _task_names(tasks: list[dict[str, Any]]) -> str:
 
 def start_context(payload: Mapping[str, Any], *, subagent: bool = False,
                   store: Store | None = None) -> dict[str, str]:
-    """Provide a short workflow reminder without inspecting a user's prompt."""
+    """Give the coordinator its review workflow and each worker its handoff.
+
+    Args:
+        payload: A native Copilot start event. Only routing fields are used.
+        subagent: True for the dedicated subagentStart event. A sessionStart
+            carrying child identity also receives worker guidance.
+        store: Optional read-only source of pending task reminders.
+
+    Returns:
+        Context for the native agent. The coordinator uses its own delegation
+        tool. Review guidance is available even if the ledger cannot be read.
+    """
     source = Path(__file__).resolve().parents[1]
     context = (f'Constellation source: {source}. Read its README and the applicable project profile. '
                'Edit requested files directly using native permissions. Local edits require no task registration. '
-               'Use native agents for independent work. Inherit the session model and effort. '
                'Follow the shared engineering rules for readable code and focused testing. '
-               'Use independent read-only review and state the limits of static evidence. '
                'Do not read or archive transcripts for this workflow.')
-    if subagent:
-        return {'additionalContext': context + ' Return files, findings, evidence and limits to the coordinator.'}
-    tasks = _pending(payload, store)
+    child = subagent or any(field in payload for field in ('agentId', 'agentType', 'parentAgentId'))
+    if child:
+        context += ' Complete your assignment and return files, findings, evidence and limits to the coordinator.'
+        if subagent:
+            return {'additionalContext': context}
+    else:
+        context += ' ' + hooks.COORDINATOR_REVIEW_GUIDANCE
+
+    try:
+        tasks = _pending(payload, store)
+    except (ValueError, OSError, KeyError, TypeError):
+        return {'additionalContext': context + ' Pending task information is unavailable.'}
     if tasks:
         context += ' Resume associated local tasks: ' + _task_names(tasks) + '.'
     return {'additionalContext': context}

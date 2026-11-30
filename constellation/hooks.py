@@ -19,6 +19,21 @@ from .platform_support import IS_WINDOWS
 from .state import EngieLearningStore, Store
 
 
+COORDINATOR_REVIEW_GUIDANCE = (
+    "If you are coordinating a substantive change, use the client's native delegation tool. "
+    "Honor the user's scope and any request to work alone. Handle trivial edits and routine "
+    "questions directly. Assign independent implementation work when useful, giving each "
+    "author exclusive files. After integration and permitted checks, dispatch an independent "
+    "read-only reviewer to inspect the actual candidate against the request. Supply the "
+    "scope, version, checks and evidence limits. Add a specialist when a distinct risk warrants "
+    "it. On follow-up turns, integrate returned findings and reuse any pending review or "
+    "approval for the same candidate and scope. Wait for results, correct defects and obtain "
+    "review of the revised candidate. Have a verifier independent of the "
+    "authors and finder assess each finding's resolution. If delegation is unavailable, report "
+    "the review that remains outstanding. A delegated agent returns its work to the coordinator."
+)
+
+
 class HookError(ValueError):
     """A native hook field or patch declaration is malformed."""
 
@@ -211,8 +226,8 @@ def _shell_command(arguments: list[str]) -> str:
     return shlex.join(arguments)
 
 
-def _prompt_guidance() -> dict[str, Any]:
-    """Return task guidance with the native hook's interpreter, source and ledger."""
+def _git_workflow_guidance() -> str:
+    """Build Codex's existing Git guidance using the hook's interpreter and ledger."""
     arguments = [str(Path(sys.executable).absolute()), '-I', '-B',
                  str(Path(__file__).resolve().parents[1] / 'constellation.py')]
     prefix = f"For all Constellation commands use this command prefix: {_shell_command(arguments)}\n"
@@ -224,7 +239,7 @@ def _prompt_guidance() -> dict[str, Any]:
         ledger_command = _shell_command([*arguments, '--state-dir', directory])
         prefix += ("For shared-ledger commands (pull, save-note, deliver-local and the task lifecycle), "
                    f"use this exact prefix: {ledger_command}\n")
-    context = prefix + (
+    return prefix + (
         "For requested changes to OmarOS or repositories in Omar's GitHub workspace, "
         "identify each exact Git owner from the request and follow its local instructions. "
         "Edit requested files directly wherever the native client and operating system allow. "
@@ -239,12 +254,34 @@ def _prompt_guidance() -> dict[str, Any]:
         "owners require their own publication authorization. Keep private and local-only work "
         "local. Respect offline requests and read-only consultations."
     )
-    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
+
+
+def _prompt_guidance(payload: Mapping[str, Any], *, include_git: bool) -> dict[str, Any]:
+    """Supply review instructions when a user submits a request to the coordinator.
+
+    Args:
+        payload: Native event envelope. Only the child identity is consulted.
+        include_git: Retain the repository workflow in Codex's prompt hook.
+
+    Returns:
+        Context for the native client, or an empty object for a child without
+        other guidance. The coordinator interprets the request and uses its own
+        tools and conversation state to dispatch and await each reviewer.
+    """
+    context = []
+    if include_git:
+        context.append(_git_workflow_guidance())
+    if not payload.get('agent_id'):
+        context.append(COORDINATOR_REVIEW_GUIDANCE)
+    if not context:
+        return {}
+    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                   "additionalContext": "\n\n".join(context)}}
 
 
 def main(event: str, stdin: TextIO | None = None) -> int:
     """Read one native hook object and emit one decision without storing input."""
-    if event not in {"pre-tool", "stop", "prompt-submit"}:
+    if event not in {"pre-tool", "stop", "prompt-submit", "review-prompt"}:
         raise ValueError("Unsupported hook event")
     try:
         payload = json.load(stdin or sys.stdin)
@@ -254,8 +291,8 @@ def main(event: str, stdin: TextIO | None = None) -> int:
         output = (_deny("Malformed hook payload") if event == "pre-tool" else
                   {"systemMessage": "Constellation received a malformed hook payload."})
     else:
-        if event == "prompt-submit":
-            output = _prompt_guidance()
+        if event in {"prompt-submit", "review-prompt"}:
+            output = _prompt_guidance(payload, include_git=event == "prompt-submit")
         elif event == "pre-tool":
             output = pre_tool(payload)
         else:

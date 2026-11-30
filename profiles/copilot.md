@@ -101,8 +101,10 @@ a concrete regression. Report which evidence establishes runtime behavior.
 
 ## Parallel work and independent review
 
-Use the default native coordinator or an author role with delegation capability.
-For suitable independent work, `/fleet` can dispatch custom agents concurrently.
+The default native coordinator uses its delegation tool to launch an independent
+reviewer for substantive changes. The same workflow applies to subsequent
+requests in that session. For suitable independent work, `/fleet` can also
+dispatch custom agents concurrently.
 The available capacity belongs to Copilot and the account; Constellation does not
 install a scheduler or promise a fixed agent count.
 
@@ -126,7 +128,7 @@ native `agentId` and the parent's `sessionId`.
 
 | Event | Constellation action |
 | --- | --- |
-| `sessionStart` | Supply the common workflow reminder and associated pending task IDs. |
+| `sessionStart` | Give the coordinator the review workflow on start or resume. Include associated pending task IDs when available. |
 | `subagentStart` | Supply the worker with the shared engineering guidance. |
 | `preToolUse` | Apply the common shell checks. Copilot manages file edit permissions. |
 | `agentStop` | Remind the coordinator about pending work once; keep the ledger open until properly closed. |
@@ -143,7 +145,7 @@ The rest of the documented event surface is deliberately left to native behavior
 | --- | --- |
 | `postToolUse`, `postToolUseFailure` | Preserve tool results; the coordinator records curated evidence explicitly. |
 | `permissionRequest` | Keep the client's permission decisions and user approval flow. |
-| `userPromptSubmitted`, `userPromptTransformed` | Preserve the user's input without inspection, rewriting or retention. |
+| `userPromptSubmitted`, `userPromptTransformed` | Leave prompt handling to Copilot. Its CLI discards command-hook output on `userPromptSubmitted`, so the review guidance enters through `sessionStart`. |
 | `errorOccurred`, `notification` | Keep native error reporting and notifications without an extra logging service. |
 | `preCompact`, `sessionEnd` | Recover from the existing curated ledger without reading or archiving conversations. |
 

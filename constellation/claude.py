@@ -22,6 +22,7 @@ from .platform_support import is_reparse
 
 BEGIN = '<!-- BEGIN Constellation native imports -->'
 END = '<!-- END Constellation native imports -->'
+HOOK_ACTIONS = {'PreToolUse': 'pre-tool', 'Stop': 'stop', 'UserPromptSubmit': 'review-prompt'}
 
 
 def agent_document(agent: Mapping[str, Any]) -> str:
@@ -45,7 +46,7 @@ def agent_document(agent: Mapping[str, Any]) -> str:
 
 
 def _owned_hook(handler: Mapping[str, Any], source: Path) -> bool:
-    """Recognize only direct invocations of this source's two shared hooks."""
+    """Recognize direct invocations of the hooks this checkout installs."""
     if handler.get('type') != 'command' or not isinstance(handler.get('command'), str):
         return False
     arguments = handler.get('args')
@@ -63,7 +64,7 @@ def _owned_hook(handler: Mapping[str, Any], source: Path) -> bool:
     # Shell pipelines, wrappers and similar filenames are not ours to remove.
     return (len(argv) == 4 and Path(argv[0]).name.casefold().startswith('python')
             and Path(argv[1]) == source / 'constellation.py'
-            and argv[2] == 'hook' and argv[3] in {'pre-tool', 'stop'})
+            and argv[2] == 'hook' and argv[3] in HOOK_ACTIONS.values())
 
 
 def settings_document(text: str, source: Path, *, global_hooks: bool,
@@ -112,7 +113,7 @@ def settings_document(text: str, source: Path, *, global_hooks: bool,
         command = [str(source / 'constellation.py')]
         if state_dir is not None:
             command.extend(['--state-dir', str(state_dir)])
-        for event, action in [('PreToolUse', 'pre-tool'), ('Stop', 'stop')]:
+        for event, action in HOOK_ACTIONS.items():
             handler: dict[str, Any] = {
                 'type': 'command', 'command': sys.executable,
                 'args': [*command, 'hook', action],

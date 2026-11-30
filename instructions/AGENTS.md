@@ -33,12 +33,15 @@
   permits it.
 - Write code a human can read from top to bottom. Use domain names, focused
   functions, visible data ownership and ordinary control flow. Prefer a
-  straightforward algorithm that fits the expected inputs. Introduce an
-  abstraction or dependency only for a concrete need. Keep errors actionable
-  and handle relevant partial failures and cleanup explicitly.
+  straightforward algorithm that fits the expected inputs. Prefer the standard
+  library and established project dependencies. Explain the need for a new
+  dependency or abstraction in terms of a requirement it meets. Keep errors
+  actionable and handle relevant partial failures and cleanup explicitly.
 - Use Google Style docstrings for Python public APIs and nontrivial functions.
   Document the inputs, results, errors, assumptions and effects callers need
-  to know. Use comments to explain decisions and invariants. Follow the
+  to know, including partial effects on failure when relevant. Add a worked
+  example for an interface whose behavior is easier to see with concrete
+  inputs. Use comments to explain decisions and invariants. Follow the
   project's documentation conventions in other languages.
 - Start verification with source inspection, relevant static checks and
   independent review. Keep existing coverage and default to no new tests.
@@ -47,11 +50,17 @@
   regression that existing evidence leaves open. Honor stricter task or
   project limits. Reserve broad suites for explicit requests or mandatory
   gates. Report unmet gates and distinguish static evidence from execution.
-- Parallelize independent implementation and review work within the native
-  client's effective limits. Review the integrated candidate after its permitted
-  checks; earlier reviews of evolving fragments do not approve a later version.
-  A finding's verifier must be distinct from both its author and its discoverer.
-  Multiple approvals improve evidence; they do not guarantee perfection.
+- As coordinator, automatically commission independent native review for
+  substantive changes unless the user asks to work alone. Give a reviewer
+  the observable requirement, the integrated candidate and the results of
+  permitted checks. Add specialist reviewers for distinct questions. As an
+  assigned worker or reviewer, return your results to the coordinator so it
+  can organize follow-up.
+- Collect all commissioned reviews of the same version. Resolve material
+  findings with a verifier distinct from both the author and the discoverer.
+  After a correction, run the relevant permitted checks and obtain independent
+  review of the revised candidate. If native delegation is unavailable, report
+  the verification actually completed and the outstanding review.
 
 ## Mathematics and physics
 
@@ -160,8 +169,9 @@ Reviewers read the actual candidate and quote its current fingerprint; authors
 and the coordinator cannot approve their own work. A later edit invalidates
 checks and approval. Register failed reviews and resolve their evidence.
 For an authorized publication, declare `mode: "publish"` and a natural
-`publication_message` in the task contract. Recording the final independent
-approval starts publication once the required checks are current. Use `publish`
+`publication_message` in the task contract. The first eligible independent
+approval starts publication when the required checks are current. Collect all
+commissioned reports and resolve findings before submitting that approval. Use `publish`
 to resume the same task, or `commit`, `push`, and `recover` for separate steps
 through the common entry point. The gate binds the exact Git objects and frozen
 destination and preserves foreign staged paths. Never bypass a gate with a

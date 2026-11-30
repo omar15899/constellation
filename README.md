@@ -144,20 +144,92 @@ The documentation snapshot tool currently requires macOS or Linux.
 
 ## Engineering and parallel review
 
-Make the smallest complete change that meets the requirement. Preserve existing
-contracts, reuse domain logic, and favor clear control flow and efficient
-algorithms. Add abstractions when they solve a present need. Use Google Style
-docstrings for Python. The coding skill and canonical roles explain the standard.
+For a substantive change, ask for the outcome in ordinary language. The
+coordinator should commission an independent review in the same conversation,
+resolve material findings and return the checked result. An explicit request
+to work alone takes precedence. A simple lookup or spelling correction can
+usually be completed directly.
 
-Start with static inspection and independent review. Preserve existing tests and
-skip new ones by default. Keep test work focused when requested, required by the
-project, or necessary to cover a concrete regression risk. Honor tighter limits
-and report the scope and limits of the evidence.
+### How reviewers are dispatched
 
-Use native parallel agents for independent tasks with exclusive file ownership.
-After integration and permitted checks, reviewers inspect the same fingerprint.
-A finding's verifier differs from its author and discoverer. Hooks guard recognized shell commands and report pending tasks. Copilot reviewers have no edit, shell or delegation
-tool, and a worker's completion is a handoff rather than final approval.
+| Client | How the coordinator receives the instruction |
+| --- | --- |
+| Codex and Claude Code | The installed `UserPromptSubmit` hook supplies the review instruction when the user submits a prompt. |
+| GitHub Copilot CLI | The installed `sessionStart` hook supplies the instruction for the session. The coordinator applies it as each task arrives. |
+| Microsoft Visual Studio | The installer supplies the shared instructions and role definitions. Delegation depends on the tools available in the IDE session. |
+
+The hook sends guidance. The coordinator interprets the request and calls the
+client's native delegation tool. Workers return their result to the coordinator,
+who owns further assignments. Local review also works outside a tracked task.
+To activate hook guidance, an installed client must admit the hook and expose
+delegation to the coordinator. If delegation is unavailable, the coordinator
+continues the authorized work, describes the checks it could perform and
+identifies the outstanding independent review. A publication requiring that
+review stays pending.
+
+### From request to reviewed result
+
+1. **Describe what success looks like.** Identify the caller, expected outcome
+   and constraints. A coordinator can implement a small change itself. For
+   independent pieces, delegate each to an author with a clear deliverable
+   and exclusive responsibility for the assigned files. Independent investigation
+   can run alongside implementation.
+2. **Choose the review question.** A correctness and readability review belongs
+   to `ecosystem_reviewer`. Add `ecosystem_security_reviewer` when changes to
+   permissions, private data or publication need a separate examination. Use
+   `ecosystem_counterexample` for a mathematical claim with significant boundary
+   cases. Give each role a distinct question and inherit the session's model
+   and reasoning effort within the client's limits.
+3. **Send the integrated candidate.** Wait for the authors, inspect their
+   changes, and run the checks permitted by the owner. Give each reviewer the
+   requirement, exact files, version, entry points, and observed check results.
+   With a tracked task, take `gate.fingerprint` from `status TASK`. For a local
+   change outside the ledger, identify the exact version by a digest of the
+   reviewed content or another stable reference covering the changes. Multiple
+   reviewers can read the same candidate concurrently.
+4. **Collect the results before delivery.** Each reviewer returns its native
+   identity, examined version, scope, evidence, and any issues or limits. For
+   each issue, request a location, a concrete scenario and the observed or
+   reasoned consequence. The coordinator awaits every commissioned review. On
+   a follow-up, reuse a pending assignment or completed review when both its
+   scope and version still match. In a tracked task with automatic publication,
+   the first eligible approval can
+   publish, so collect the reports and resolve outstanding findings before
+   submitting an approving verdict.
+5. **Verify a correction.** The author corrects the implementation or explains
+   why a finding does not apply. An `ecosystem_verifier` distinct from both the
+   author and the finder examines that claim. After any edit, repeat the
+   relevant checks and commission review of the revised candidate before
+   delivery. A verdict applies to the version its reviewer examined.
+
+For example, suppose an importer must accept an optional column while
+continuing to read old files. The coordinator can assign one author the reader
+and ask a reviewer to trace the public import command with the old header,
+the extended header, and a malformed row. If the reviewer finds
+that the reader drops the last field when the column is absent, their report
+should identify the row shape, the affected branch and the resulting record.
+After the author corrects that branch, a separate verifier follows the same
+input through the correction. The final report names the supported inputs
+examined and whether the importer actually ran.
+
+### What readable implementation means here
+
+Start at the public entry point and reuse the component that owns the behavior.
+In the importer example, look for the project's existing CSV reader before
+introducing a new parser. Prefer existing project dependencies and the standard
+library when they handle the supported inputs and workload. A new dependency
+should have a concrete benefit a maintainer can explain. Use names from the
+domain, keep state changes visible and choose an algorithm suited to the
+expected data size.
+
+Document the contract where a caller or maintainer needs it. A reader
+docstring should explain accepted headers, the outcome for a malformed row,
+and whether earlier rows may already have been written when an error occurs.
+Use Google Style for public and nontrivial Python APIs. Put a worked example
+in the user guide when it clarifies an interface, and explain consequential
+design choices alongside the code. Follow the owner's rules for test work.
+Distinguish source inspection, executed checks and behavior observed in the
+client when reporting the result.
 
 ## Work
 

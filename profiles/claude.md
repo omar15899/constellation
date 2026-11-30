@@ -17,7 +17,7 @@ workflow. Each machine uses its local Constellation checkout as the source.
 | `~/.claude/skills/` | Links to shared core skills; provider-managed skills remain provider-owned. |
 | `<project>/.claude/skills/` | Links to that project's central skills. |
 | `<project>/CLAUDE.md` | Project imports and any specific domain guidance. |
-| `~/.claude/settings.json` | Claude preferences, permissions, plugins and the two common hooks. |
+| `~/.claude/settings.json` | Claude preferences, permissions, plugins and native hook registrations. |
 | `~/.local/state/constellation/` | Private task evidence, generated adapters, installation receipts and recovery. |
 
 The generated Markdown files are adapters, not another set of agent definitions.
@@ -49,10 +49,15 @@ outer `constellation.py commit` command; preserved Git validators and explicit
 candidate checks carry that obligation. A retained script alone is not proof
 that it ran against the candidate.
 
-Two user-level hooks call the same engine as Codex. `PreToolUse` checks known
-shell commands. Claude handles file and notebook edit permissions. `Stop`
-reports unfinished tasks with one bounded continuation. The Git publication
-checks apply to the exact candidate and destination.
+`UserPromptSubmit` supplies the coordinator with the review workflow. For a
+substantive change, Claude uses its Agent tool to commission an independent
+review of the integrated candidate. When a background reviewer reports back,
+the coordinator uses that result for the same candidate. The hook also fires
+on some turns initiated by Claude itself. [Claude Code hook reference](https://code.claude.com/docs/en/hooks#userpromptsubmit)
+
+`PreToolUse` checks known shell commands. Claude handles file and notebook
+edit permissions. `Stop` reports unfinished tasks with one bounded continuation.
+Git checks apply to the exact candidate and destination.
 For project command filters, native `matcher` selects the tool name; a handler's
 `if` selects its arguments, for example `matcher: "Bash"` with
 `if: "Bash(git commit*)"`. Historical skill stage names describe responsibilities;
