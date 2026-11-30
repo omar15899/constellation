@@ -11,6 +11,10 @@ recorrido. Si todavía no ha aportado el contenido, espera su relato sin inventa
 «Explícame cómo se prepara un hedge» permite consultar y responder, sin escribir.
 La solicitud de captura autoriza títulos, carpetas y enlaces rutinarios.
 
+Si Omar pide el diario versionado de ENGIE para material apto y autorizado
+para compartir, sigue [ng-diario](../ng-diario/SKILL.md). Esta skill gestiona
+la captura y recuperación local del aprendizaje profesional privado.
+
 1. Lee el contenido expresamente aportado y determina la fecha de aprendizaje.
    «Hoy» se resuelve con la fecha local de la sesión. Sin dato, usa `learned_on:
    null`; nunca lo deduzcas de mtime. Mantén separadas captura y actualización.

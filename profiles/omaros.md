@@ -57,11 +57,20 @@ cambios, evidencia y límites; nunca el prompt ni la conversación.
 Una petición de guardar un diario a partir del relato aportado activa
 `ng-diario`. La síntesis por jornada vive en `01_Daily_Life/Journal/Daily/`,
 con enlaces a notas existentes aptas para esa ruta. Las consultas de progreso
-leen las entradas del tema o periodo solicitado. Una captura mixta conserva
-el aprendizaje profesional privado en el flujo que sigue.
+leen las entradas del tema o periodo solicitado.
 
-Una petición explícita de guardar aprendizaje profesional sobre ENGIE, pricing,
-hedging u operativa activa `engie-learning`.
+Para el diario versionado de ENGIE, `ng-diario` guarda el aprendizaje apto
+para compartir y autorizado por Omar en
+`06_Knowledge_Base/Mathematics/Finance/ENGIE/06_Diario/YYYY/YYYY-MM-DD.md`.
+Usa `06_Diario/unknown.md` cuando la fecha de aprendizaje se desconozca.
+Esto también admite una entrada anterior apta para ese destino, con su fecha
+y procedencia conservadas. La publicación usa el contrato normal del vault
+con alcance exacto, comprobaciones y revisión independiente. La fecha de
+aprendizaje, la captura y la actualización se registran por separado.
+
+El aprendizaje profesional privado sobre ENGIE, pricing, hedging u operativa
+se captura con `engie-learning`. Una petición mixta aplica el destino de cada
+pasaje según su contenido y autorización.
 Busca antecedentes antes de escribir y conserva teoría general y fuentes en su
 dominio. El conocimiento nuevo y sus síntesis diarias viven en
 `06_Knowledge_Base/Mathematics/Finance/ENGIE/Private/`, con fechas de aprendizaje,

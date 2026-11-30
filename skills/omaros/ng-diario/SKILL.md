@@ -6,8 +6,9 @@ description: "Organiza un diario de OmarOS a partir de audio, transcripción o t
 # Diario de OmarOS
 
 Lee el [perfil de OmarOS](../../../profiles/omaros.md) y usa la plantilla del
-vault `18_Templates/Daily_Notes/_template.md`. Cada jornada tiene una entrada en
-`01_Daily_Life/Journal/Daily/YYYY-MM-DD.md`. Una consulta de progreso es de lectura.
+vault `18_Templates/Daily_Notes/_template.md` para el diario personal. Cada
+jornada personal tiene una entrada en `01_Daily_Life/Journal/Daily/YYYY-MM-DD.md`.
+Una consulta de progreso es de lectura.
 La captura se realiza en la sesión en la que Omar aporta el material y pide
 guardarlo.
 
@@ -24,18 +25,19 @@ guardarlo.
    local falla, utiliza el texto aportado que sí puedas leer o pide la
    transcripción. Si falta el relato, espera a recibirlo.
 2. Toma la fecha que Omar asigna al registro y resuelve «hoy» y «ayer» según
-   la fecha local de la sesión. Para un relato sin referencias temporales usa
-   la fecha local de la sesión e indica la suposición al entregar. Si describe
+   la fecha local de la sesión. En el diario personal, si el relato carece de
+   referencias temporales, usa la fecha local e indica la suposición. Si describe
    una jornada distinta que no se puede fechar, aclara la fecha antes de
    escribir. Conserva fechas explícitas de hechos anteriores cuando aporten
    contexto. Usa la fecha de la jornada en el nombre y el título. Conserva
    `created` al editar y usa las fechas reales de creación y actualización
    para `created` y `updated`.
-3. Mantén en el diario únicamente el material apto para una ruta que puede
-   versionarse. Si la petición incluye guardar aprendizaje profesional de
-   ENGIE, pricing, hedging u operativa, aplica el [flujo privado de
-   engie-learning](../engie-learning/SKILL.md) a esos pasajes. Las capturas
-   privadas siguen sus propias fechas, notas temáticas y registro diario.
+3. Mantén en un diario versionable el material apto para compartir. Si Omar
+   pide guardar o publicar aprendizaje compartible en el diario de ENGIE,
+   sigue la sección «Diario versionado de ENGIE». Aplica el [flujo privado de
+   engie-learning](../engie-learning/SKILL.md) al aprendizaje profesional
+   privado. Las capturas privadas siguen sus propias fechas, notas temáticas
+   y registro diario.
    Excluye de las notas personales, índices, trazas y vistas compartidas el
    contenido restringido, incluidos títulos, rutas, enlaces y recuentos.
    Mantén audio, transcripciones, rutas de origen y otros datos brutos en el
@@ -53,8 +55,8 @@ guardarlo.
 
 ## Guardar y verificar
 
-1. Lee la entrada de la fecha antes de editar. Usa las convenciones de la
-   plantilla y el esquema vigente. Escribe `note_type: daily`,
+1. Lee la entrada de la fecha antes de editar. Para el diario personal, usa
+   las convenciones de la plantilla y el esquema vigente. Escribe `note_type: daily`,
    `domain: 01_Daily_Life` y `subdomain: Journal`. Completa los demás campos
    requeridos por el perfil. Usa `ai_generated: true` y `ai_reviewed: false`
    para una entrada generada que aún no se haya revisado. Incluye solo
@@ -83,6 +85,28 @@ guardarlo.
    Entrega el enlace a la entrada, el avance registrado y los puntos que
    requieren aclaración.
 
+## Diario versionado de ENGIE
+
+Acepta material apto para compartir y cuya captura en este destino Omar
+haya autorizado. Para una entrada anterior, revisa el contenido y sus fuentes
+antes de incorporarla. Conserva la fecha y procedencia fiables. Los títulos,
+enlaces y referencias que queden en la entrada deben ser aptos para su destino.
+
+- Usa `06_Knowledge_Base/Mathematics/Finance/ENGIE/06_Diario/YYYY/YYYY-MM-DD.md`
+  para la fecha de aprendizaje. Cuando se desconozca, añade la entrada a
+  `06_Diario/unknown.md` con su fecha de captura. Conserva `learned_on` y
+  `captured_at` por separado de `created` y `updated`.
+- Usa `note_type: daily`, `domain: 06_Knowledge_Base`, `subdomain: Mathematics`,
+  `area: Finance/ENGIE/06_Diario` y los demás metadatos del perfil. Integra
+  la síntesis en «Registro curado» y enlaza solo antecedentes aptos para
+  compartir. Relee una entrada existente antes de incorporar material y
+  evita duplicar el mismo aporte.
+- Usa el contrato normal de Constellation con las rutas exactas de OmarOS.
+  Cuando esté autorizada la publicación, declara `mode: "publish"`, el
+  remoto y la rama establecidos y `publication_message`. Comprueba fechas,
+  metadatos, enlaces y contenido, y solicita revisión independiente. Tras
+  publicar, verifica el SHA remoto.
+
 ## Consultar progreso
 
 Lee las entradas del tema o periodo solicitado y usa las fechas de sus
@@ -90,7 +114,8 @@ nombres. Ordena los avances por fecha y enlaza a la entrada que los documenta.
 Cuando se repita un tema, explica qué cambió desde su primera aparición
 relevante y qué preguntas siguen abiertas en las notas. Muestra el periodo
 efectivamente revisado y limita los recuentos a los registros disponibles.
-Una jornada sin entrada queda sin evidencia. Para una consulta autorizada
+Una jornada sin entrada queda sin evidencia. Consulta `06_Diario/` cuando
+Omar pida el diario versionado de ENGIE. Para una consulta autorizada
 sobre aprendizaje profesional privado, usa la consulta de
 [engie-learning](../engie-learning/SKILL.md) y entrega el resultado dentro
 del ámbito privado.
