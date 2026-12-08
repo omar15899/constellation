@@ -395,6 +395,12 @@ Constellation checks the candidate tree, outgoing commits and exact destination,
 preserves foreign staged work and confirms the remote SHA. Recorded identities
 let it check that the reviewer and author are distinct.
 
+An unrelated change can be published when private entries already exist at the
+destination. Each outgoing commit must preserve the exact path, Git mode and
+object ID of any private entry it retains. A new branch starts with an empty
+baseline. Private files remain ineligible for publication scope except for
+explicit index-only removals.
+
 The Notes/Reminders monitor preserves its three local snapshots using exact
 receipts, hashes and indexes; this automation does not authorize a push.
 
@@ -415,8 +421,8 @@ publishing that work, the contract's `policy` can declare three exact path lists
   without following it. Other paths cannot traverse a link; every removed
   descendant of a replacement directory must have explicit ownership.
 
-These options require declared ownership and independent review; they do not
-permit private content in an outgoing tree. Source templates named
+These options require declared ownership and independent review. The same
+destination checks apply when these options are used. Source templates named
 `.env.example` are distinguished from environment secrets; private parent
 directories and project restrictions still apply. Browser captures and daemon
 output remain private runtime data. Keep removed local data ignored in its

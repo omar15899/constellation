@@ -275,7 +275,10 @@ def _tree_entries(root: str | Path, tree: str) -> dict[str, bytes]:
         if record:
             metadata, raw_name = record.split(b'\t', 1)
             mode, _kind, object_id = metadata.split(b' ')
-            result[raw_name.decode('utf-8', 'surrogateescape')] = mode + b' ' + object_id
+            name = raw_name.decode('utf-8', 'surrogateescape')
+            if name in result:
+                raise GitError('Git tree contains duplicate paths')
+            result[name] = mode + b' ' + object_id
     return result
 
 
@@ -574,8 +577,8 @@ def candidate(root: str | Path, paths: list[str], target: dict[str, str],
         parent, tree).split(b'\0') if name}
     if changed - set(paths):
         raise GitError('Candidate changes undeclared paths; include replaced descendants in scope')
-    if any(private_path(name, policy) for name in _tree_entries(root, tree)):
-        raise GitError('Candidate retains private tracked paths; declare index-only removals')
+    # The candidate inherits untouched entries from HEAD. Push checks them
+    # separately against the destination, which can differ from local HEAD.
     if (_text(root, 'rev-parse', 'HEAD') != parent
             or _worktree_snapshot(root, paths, policy) != worktree
             or (adopted and _index_snapshot(root, adopted) != adopted_index)):
@@ -919,12 +922,19 @@ def _outgoing(root: str | Path, local: str, remote: str) -> list[str]:
 
 def check_outgoing(root: str | Path, local: str, remote: str,
                    policy: dict[str, Any] | None = None) -> list[str]:
-    """Inspect every outgoing commit tree, including private paths deleted later."""
+    """Allow a private entry only if it already exists at the destination.
+
+    Compare each outgoing commit with the observed destination tip, including
+    intermediate commits whose private entries were deleted or reverted later.
+    The path, mode and object ID must match. A new ref has an empty baseline.
+    """
     commits = _outgoing(root, local, remote)
+    remote_entries = _tree_entries(root, remote) if commits and remote.strip('0') else {}
     for sha in commits:
-        names = _run(root, 'ls-tree', '-r', '--name-only', '-z', sha).split(b'\0')
-        if any(private_path(p.decode('utf-8', 'surrogateescape'), policy) for p in names if p):
-            raise GitError('Outgoing history contains a private path')
+        outgoing_entries = _tree_entries(root, sha)
+        if any(entry != remote_entries.get(path) and private_path(path, policy)
+               for path, entry in outgoing_entries.items()):
+            raise GitError('Outgoing history contains a new or changed private path')
     return commits
 
 

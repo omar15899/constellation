@@ -43,6 +43,15 @@ class PublicationTests(unittest.TestCase):
         self.store.review(task_id, 'reviewer', 'Read the exact owned text and checked the expected change',
                           expected_fingerprint=fingerprint(self.store.get(task_id)))
 
+    def publish_legacy_private_fixture(self):
+        path = Path('Private/fixture.txt')
+        (self.root / path).parent.mkdir()
+        (self.root / path).write_text('synthetic legacy fixture\n')
+        run(self.root, 'add', str(path))
+        run(self.root, 'commit', '-m', 'Add synthetic legacy fixture')
+        run(self.root, 'push', 'origin', 'main')
+        return path
+
     def test_foreign_staging_and_index_flags_survive_exact_commit_and_push(self):
         (self.root / 'foreign.txt').write_text('foreign staged\n')
         run(self.root, 'add', 'foreign.txt')
@@ -76,6 +85,41 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(git.GitError, 'private'):
             git.check_outgoing(self.root, run(self.root, 'rev-parse', 'HEAD'), old)
         self.assertEqual(old, run(self.root, 'ls-remote', 'origin', 'refs/heads/main').split()[0])
+
+    def test_publish_preserves_a_legacy_private_entry_already_at_destination(self):
+        path = self.publish_legacy_private_fixture()
+        entry = run(self.root, 'ls-tree', 'HEAD', str(path))
+        (self.root / path).write_text('unpublished synthetic worktree edit\n')
+
+        self.approve()
+        sha = git.publish(self.store, 'change', 'Update the reviewed ordinary file')
+
+        self.assertEqual(sha, run(self.root, 'ls-remote', 'origin', 'refs/heads/main').split()[0])
+        self.assertEqual(entry, run(self.root, 'ls-tree', sha, str(path)))
+        self.assertEqual('owned.txt', run(self.root, 'diff-tree', '--no-commit-id', '--name-only', '-r', sha))
+        self.assertEqual('unpublished synthetic worktree edit\n', (self.root / path).read_text())
+
+    def test_push_blocks_a_pending_commit_that_changes_a_legacy_private_entry(self):
+        path = self.publish_legacy_private_fixture()
+        old = run(self.root, 'rev-parse', 'HEAD')
+        run(self.root, 'update-index', '--chmod=+x', str(path))
+        run(self.root, 'commit', '-m', 'Change only the synthetic private file mode')
+        self.assertEqual(run(self.root, 'rev-parse', f'{old}:{path}'),
+                         run(self.root, 'rev-parse', f'HEAD:{path}'))
+        self.approve()
+        git.commit(self.store, 'change', 'Update the reviewed ordinary file')
+
+        with self.assertRaisesRegex(git.GitError, 'private'):
+            git.push(self.store, 'change')
+
+        self.assertEqual(old, run(self.root, 'ls-remote', 'origin', 'refs/heads/main').split()[0])
+
+    def test_a_legacy_private_entry_is_blocked_on_a_new_destination_ref(self):
+        self.publish_legacy_private_fixture()
+        local = run(self.root, 'rev-parse', 'HEAD')
+
+        with self.assertRaisesRegex(git.GitError, 'private'):
+            git.check_outgoing(self.root, local, '0' * len(local))
 
     def test_push_accepted_then_interrupted_is_recovered_without_another_commit(self):
         self.approve()
