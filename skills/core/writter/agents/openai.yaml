@@ -1,6 +1,6 @@
 interface:
   display_name: "Writter"
-  short_description: "Redacción, revisión y explicación conceptual"
-  default_prompt: "Usa $writter para redactar o revisar este texto según su propósito y audiencia, haciendo explícitas las distinciones que sostienen el argumento."
+  short_description: "Reescritura, corrección y teoría desde los fundamentos"
+  default_prompt: "Usa $writter para reescribir este texto con mi voz, explicar las correcciones y, si es teórico, reconstruir el argumento desde sus fundamentos."
 policy:
   allow_implicit_invocation: true

@@ -1,19 +1,19 @@
 # Redacción y revisión sustancial
 
-Para trabajo sustancial o prolongado, conserva decisiones, hallazgos, evidencia y
-siguientes pasos en el [registro común](../../../../README.md).
-Sincroniza hitos personales sólo cuando la política local lo autorice; no abras
-otro contrato ni conviertas una tarea pequeña en un procedimiento de seguimiento.
-
 ## Del encargo al documento
 
 Establece qué debe conseguir el texto, para quién, con qué grado de conocimiento
-previo y en qué idioma, voz, extensión y formato. En una revisión, identifica
-qué puede cambiar: expresión, estructura, argumento o investigación. Respeta
-los materiales y convenciones aportados, la profundidad y la superficie pedidas.
-Una explicación en conversación no se convierte por defecto en un archivo.
-Deduce lo suficiente para avanzar; una pregunta se justifica si la respuesta
-cambia el resultado, no como ritual.
+previo y en qué idioma, voz, extensión y formato. Distingue una petición de
+estilo de una revisión del argumento. Conserva los matices, las dudas y las
+convenciones del original. Pregunta solo si falta una decisión que cambiaría
+el resultado y el contexto no permite resolverla.
+
+Al corregir, localiza el pasaje impreciso y explica la consecuencia del error.
+Propón una formulación exacta y revisa las conclusiones que dependían de él.
+Si los datos no permiten decidir entre dos lecturas, indica qué falta para
+decidir. Una mejora de ritmo o registro se explica como elección de estilo.
+Mantén los comentarios fuera del texto listo para usar, salvo que se solicite
+una edición anotada.
 
 Una entrega significativa es, por ejemplo, un artículo completo, un informe
 destinado a una decisión o una revisión que altera un argumento esencial. Una
@@ -28,15 +28,11 @@ que debe conservar, fuentes necesarias y condiciones de aceptación. Declara
 solo los entregables intencionales y sus rutas exactas. No archives prompts,
 conversaciones ni transcripciones como si fueran documentación del trabajo.
 
-Para modificar archivos, sigue el [protocolo común](../../../../README.md)
-en el proyecto propietario. Conserva el encargo existente: utilizar esta skill
-no exige un segundo registro. El contrato reúne requisitos, autoría, archivos,
-comprobaciones y revisión; usa `mode: "local"` si la entrega no se publica.
-El CLI actual requiere una raíz Git para abrir ese contrato. Una explicación
-en conversación no necesita registro ni justifica crear un repositorio.
-La publicación requiere su autorización y evidencia vigentes. Si falta una
-capacidad necesaria, declara la limitación y el trabajo pendiente; no simules
-una operación, una revisión o un cierre aprobado.
+Sigue el [protocolo común](../../../../README.md) y las reglas del proyecto
+propietario. La edición local y la entrega en conversación no requieren abrir
+un contrato. Si el encargo ya usa el registro compartido, conserva allí las
+decisiones, la evidencia y los pasos pendientes. Sincroniza hitos personales
+solo cuando la política local lo autorice.
 
 ## Estructura y responsabilidad
 
@@ -66,8 +62,8 @@ esfuerzo y permisos; no presupongas herramientas que la sesión no expone.
 
 Cada encargo delegado especifica alcance, archivos, resultado y evidencia
 esperada, además de las skills pertinentes y su ubicación accesible. El agente
-comprueba su catálogo y carga solo las instrucciones necesarias. Registra la
-identidad nativa del autor según el protocolo común antes de que edite.
+comprueba su catálogo y carga solo las instrucciones necesarias. Si se usa
+un contrato, registra en él la identidad nativa de cada autor.
 
 ## Fuentes y afirmaciones
 
@@ -101,16 +97,21 @@ No declares una revisión exhaustiva después de comprobar solo una muestra.
 
 ## Explicar desde los fundamentos
 
-### Qué operación hace falta justificar
+### Del problema al objeto
 
-Empieza por una operación que el lector quiera realizar. Si los datos
-disponibles resultan insuficientes, muestra el obstáculo en un caso concreto.
-Ordena las construcciones por dependencia. Cada una entra cuando abre una
-operación, resuelve una ambigüedad o justifica una afirmación posterior.
-Si la exposición tiene varios recorridos, un mapa puede mostrar qué obtiene
-el lector en cada tramo y qué necesita haber establecido para seguir.
-Usa las muestras aportadas para calibrar el método y la voz. Observa qué
-problema abre cada texto, cuándo introduce una distinción y cómo la prueba.
+Sitúa la pregunta en su disciplina. Explica qué se intenta comprender o
+calcular, qué obstáculo aparece y qué clase de objeto permite superarlo.
+Al reescribir, busca el primer paso que el lector tendría que adivinar.
+Recupera ahí el concepto previo y muestra por qué hace falta introducir el
+siguiente. Usa las muestras aportadas para calibrar la voz y el nivel.
+
+En matemáticas y física, elige la formulación más general que aclare la
+pregunta. Parte de los conjuntos y espacios pertinentes. Introduce las ideas
+de topología, teoría de la medida, análisis funcional o geometría diferencial
+cuando el argumento las necesite. Especifica los mapas con dominio y codominio,
+las propiedades exigidas y el alcance de cada cuantificador. Motiva las
+definiciones comparando alternativas cuando cambien lo que puede demostrarse,
+medirse o calcularse. Deduce el caso particular al fijar los datos adicionales.
 
 Cuando el texto usa una identificación, especifica el mapa, su alcance y las
 elecciones que lo hacen posible. Una definición fija qué objeto se introduce.
@@ -119,7 +120,23 @@ compatibilidad de operaciones requieren sus propios argumentos cuando sostienen
 la conclusión. La [ontología compartida](../../../../resources/methods/ontology.md)
 desarrolla estas distinciones.
 
-### Un ejemplo que permite cambiar una sola cosa
+### Qué se puede afirmar
+
+Distingue una definición de un axioma, una hipótesis de una conjetura y un
+teorema de su interpretación. Identifica qué representa el modelo, qué
+idealiza y qué evidencia permitiría contrastarlo. Explicita la incertidumbre,
+las fuentes de aproximación y los límites de una conclusión empírica.
+Una consecuencia exacta de las ecuaciones puede ser una predicción inexacta
+del fenómeno.
+
+Introduce en prosa la relación que expresa cada fórmula, escríbela en LaTeX
+e interpreta su consecuencia. Deriva los resultados fundamentales paso a
+paso. Justifica cada transición no trivial e indica dónde se usa cada
+hipótesis decisiva. Si aplicas un teorema cuya prueba queda fuera del alcance
+acordado, enuncia la versión pertinente y comprueba sus hipótesis. Preserva
+la demostración que el texto promete enseñar, aunque requiera más espacio.
+
+### Ejemplos que permiten variar una sola condición
 
 En un desarrollo largo, vuelve al mismo ejemplo cuando una nueva estructura
 permita hacer algo con él. Fija lo que se mantiene y cambia el dato, la elección
@@ -139,27 +156,78 @@ Emparejarlo con cada argumento mediante el producto nuevo da los mismos valores
 de \(f\). El primer cambio modifica la descripción de la evaluación. El segundo
 modifica la identificación que permite representarla geométricamente.
 
+Supón que el texto afirma que «las componentes del gradiente son siempre
+las de la diferencial». El error está en «siempre». En una base ortonormal
+para el producto elegido, las componentes del gradiente coinciden con las de
+la diferencial en la base dual. Al duplicar el producto, la base usual deja
+de ser ortonormal y en este ejemplo se pierde la coincidencia.
+
+Una versión corregida que explica el motivo podría decir lo siguiente.
+
+> El gradiente es el vector que representa la diferencial mediante el
+> producto interno elegido. En nuestro ejemplo, para \(u,h\in\mathbb R^2\),
+> la linealidad da \(f(u+h)-f(u)=f(h)\). Por tanto, en cada punto \(u\)
+> la diferencial es el propio funcional \(Df(u)=f\). El gradiente debe
+> reproducir su acción sobre cualquier incremento \(h\) mediante la igualdad
+> \(Df(u)[h]=\langle\nabla f(u),h\rangle\). Al duplicar el producto interno
+> hay que dividir el gradiente por dos para conservar esa igualdad para todo
+> \(h\). En un paso de descenso por gradiente desde el mismo punto y con la
+> misma tasa \(\eta>0\), el desplazamiento \(-\eta\nabla f(u)\) también se
+> divide por dos.
+
 Un histograma registra cuántos píxeles tienen cada nivel de gris. Intercambia
 dos píxeles de niveles distintos, uno situado en una esquina. El mismo
 histograma sirve para calcular la media de las dos imágenes. La diferencia
 entre sus valores en la esquina muestra qué información espacial falta para
 reconstruir la imagen.
 
+### Intuición, conexiones y aplicaciones
+
+Da una lectura geométrica, física o computacional que aclare el paso difícil.
+Si un diagrama, una gráfica, una tabla o una visualización interactiva permite
+ver una dependencia que la fórmula oculta, úsalo. Identifica las magnitudes,
+unidades, escalas y condiciones fijas pertinentes. Distingue un esquema
+ilustrativo de una construcción exacta o una simulación. Comprueba los casos
+límite y usa contraejemplos para delimitar una afirmación.
+
+Conecta campos mediante una construcción concreta. Identifica los objetos
+que se corresponden, la operación o el invariante común y las hipótesis
+que permiten trasladar el resultado. Al relacionar mínimos cuadrados
+ordinarios y geometría, explica por qué minimizar la suma de cuadrados de los
+residuos equivale a proyectar ortogonalmente el vector de observaciones sobre
+el espacio columna de la matriz de diseño. Precisa qué es único. Dos columnas
+iguales permiten sumar a un coeficiente lo que se resta al otro sin cambiar
+la proyección. Busca conexiones igual de precisas entre probabilidad,
+estadística, procesos estocásticos, teoría de la información, análisis
+funcional, optimización, control, análisis numérico, aprendizaje automático
+y física.
+
+Cuando aporten comprensión, desarrolla aplicaciones de física teórica,
+finanzas cuantitativas, mercados de energía, negociación algorítmica o
+computación científica. En programación, explica cómo se pasa de la
+formulación matemática al algoritmo y de este a su implementación. Expón
+las decisiones que afectan a la corrección, la precisión, la estabilidad
+numérica y el coste. Cuando proceda, usa Python legible, correcto y eficiente
+y relaciona entradas y resultados con los objetos definidos.
+
 ### Qué debe poder reconstruir el lector
 
 Declara los prerrequisitos que el lector puede traer y desarrolla en el texto
 los conceptos que promete enseñar. Si una sección está pensada para leerse
-sola, recupera allí los datos y convenciones imprescindibles. Introduce la
-relación que expresa cada fórmula, justifica los pasos decisivos y explica qué
-permite concluir. Señala el paso que usa una hipótesis adicional. Si la prueba
-de un teorema queda fuera del alcance, enuncia la versión que aplicas y
-comprueba sus hipótesis en el caso. Una referencia puede acreditar ese resultado
-o ampliar la lectura. El texto contiene el argumento que promete enseñar.
+sola, recupera allí los datos y convenciones imprescindibles. Una referencia
+puede acreditar un resultado o ampliar la lectura. El texto debe contener
+por sí mismo el argumento que promete enseñar.
 
 Si el encargo busca que el lector aprenda a operar, incluye una reconstrucción
 o una variación resoluble con lo expuesto. Da solución o criterio de corrección
 según lo pedido. Distingue las derivaciones necesarias para avanzar de las
 extensiones que pueden estudiarse después.
+
+Cierra las exposiciones sustanciales volviendo al problema inicial. Reconstruye
+qué objetos hicieron falta, qué estructura permitió cada paso, qué permanece
+invariante y qué depende del modelo o de las elecciones hechas. Explica qué
+se entiende ahora del objeto y qué preguntas siguen abiertas. Integra estas
+ideas en el hilo del texto sin imponer una plantilla de apartados.
 
 ## Contenido técnico y entregables mixtos
 
@@ -202,8 +270,8 @@ enlace y comprobar las hipótesis adicionales necesarias.
 
 Cada entrega significativa pasa una revisión independiente proporcional al
 riesgo y con la cobertura vigente del protocolo común. Entrega al revisor los
-requisitos, archivos actuales, evidencia pertinente y huella vigente del contrato
-cuando haya cambios registrados. Debe evaluar el resultado real con independencia de su autor,
+requisitos, la versión exacta y la evidencia pertinente. Si hay un contrato,
+incluye su huella vigente. El revisor evalúa el resultado con independencia del autor,
 incluidas claridad, estructura, voz, exactitud y límites de las conclusiones.
 En una explicación sustancial, pide al revisor que reconstruya un paso
 decisivo a partir del texto y los prerrequisitos declarados, indicándote
@@ -220,6 +288,10 @@ Un contador de palabras no evalúa la claridad, una URL que abre no respalda una
 afirmación y un hash no demuestra calidad editorial. Conserva el juicio
 sustantivo y registra solo comprobaciones realmente realizadas.
 
+Al entregar fuente LaTeX, comprueba que solo incluya títulos o comandos de
+seccionado si se han pedido expresamente. Esto incluye `\title`, `\maketitle`,
+`\chapter`, `\section`, `\subsection` y sus variantes sin numerar.
+
 Cuando se pidan Word, PDF o diapositivas, carga la skill de documentos, PDF o
 presentaciones que esté disponible, respectivamente. Usa sus herramientas y
 flujo de renderizado; inspecciona el resultado final, incluidas tablas, fórmulas,
@@ -229,7 +301,8 @@ ni crees archivos de marcador para aparentar una conversión. Si falta una
 capacidad necesaria, explica la limitación del formato y entrega el contenido
 utilizable que hayas completado sin presentarlo como el archivo solicitado.
 
-Entrega el texto o los archivos solicitados y una explicación breve de lo que
-cambió, cómo se verificó y qué queda pendiente si algo limita el resultado.
+Respeta el formato de entrega. Si se pide solo el texto final, omite el
+informe editorial. En los demás casos, separa del texto las explicaciones de
+las correcciones, las comprobaciones pertinentes y cualquier limitación.
 La publicación o el envío a terceros siguen la autorización del encargo y el
-flujo del proyecto; terminar de redactar no concede permisos adicionales.
+flujo del proyecto.

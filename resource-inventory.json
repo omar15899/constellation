@@ -156,7 +156,7 @@
       "source": "/Users/omarkhalil/.codex/.codex/ecosystem/agents/editor.toml",
       "destination": "agents/editor.toml",
       "source_sha256": "f40922838b0c863ed765ed18286a1c2521394bffab701d4031837efd25846e8d",
-      "sha256": "5f5d3c62c4c4ca7211bee88ce251b1cd929f068f886b0391247c25b790bcee9f",
+      "sha256": "4aed0a159d212ebe9b6afff4ddcfc75b9aa0a9b596770c4d06282aa257ff005c",
       "category": "agent",
       "adapted": true
     },
@@ -996,7 +996,7 @@
       "source": "/Users/omarkhalil/.codex/.codex/skills/writter/SKILL.md",
       "destination": "skills/core/writter/SKILL.md",
       "source_sha256": "d0758f7a5d65c6d826d6d8356e70a936596ed7386eeed67d8e59954d05bd6d25",
-      "sha256": "ca3c6ff57baf0e46e93cbcecf2a493413590c0ebcebabf1d8fc8a89e44ed7635",
+      "sha256": "c96700538f01964d96f8e2e0aae8442b71b342862b4a010b9dcc1da73a14aa4a",
       "category": "skill",
       "adapted": true
     },
@@ -1004,7 +1004,7 @@
       "source": "/Users/omarkhalil/.codex/.codex/skills/writter/agents/openai.yaml",
       "destination": "skills/core/writter/agents/openai.yaml",
       "source_sha256": "c18bf0605bb4b531cd1aa910bcc1fca6fd8e6dff1eb19179ef94e896ab1f4889",
-      "sha256": "41c5103a4157cd790099950e079625ffe7ab4263306e13c89081378c85d1c8ae",
+      "sha256": "1857f89953abbdeca83ebd232c7cd6242b274b55963bc3f76a2bfeb6ccd7480e",
       "category": "skill",
       "adapted": true
     },
@@ -1012,7 +1012,7 @@
       "source": "/Users/omarkhalil/.codex/.codex/skills/writter/references/workflow.md",
       "destination": "skills/core/writter/references/workflow.md",
       "source_sha256": "9af56ca8de421fc884a04c764da39f7f3aa6e700eefa497c7f6f755f0771fe0b",
-      "sha256": "1a16bb51c73ce90976f74a6b6ca902207dd9196118757a1e147eba3a24b70454",
+      "sha256": "b3abaf0a3643f619524b00ab5d9317e2f33e2c16ce1ae29aceacea3535116647",
       "category": "skill",
       "adapted": true
     },
