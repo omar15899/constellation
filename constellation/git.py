@@ -45,7 +45,9 @@ def _run(root: str | Path, *args: str, data: bytes | None = None,
          allowed_exit: tuple[int, ...] = (0,)) -> bytes:
     """Run Git with no inherited repository redirection and bounded execution."""
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
-    env['GIT_LITERAL_PATHSPECS'] = '1'
+    # check-ignore reads literal names from stdin and rejects this global flag.
+    if args[0] != 'check-ignore':
+        env['GIT_LITERAL_PATHSPECS'] = '1'
     env['GIT_NO_REPLACE_OBJECTS'] = '1'
     env['GIT_TERMINAL_PROMPT'] = '0'
     env.pop(REVIEWED_PUSH_TARGET, None)
@@ -62,8 +64,28 @@ def _run(root: str | Path, *args: str, data: bytes | None = None,
         raise GitError('Git operation failed or timed out; inspect local intent') from exc
     if result.returncode not in allowed_exit:
         # Do not persist or echo repository data, URLs, or credential helpers.
-        raise GitError(f'Git {args[0]} failed (exit {result.returncode})')
+        hint = _failure_hint(result.stderr)
+        raise GitError(f'Git {args[0]} failed (exit {result.returncode}){hint}')
     return result.stdout
+
+
+def _failure_hint(stderr: bytes) -> str:
+    """Classify common failures without relaying paths, credentials or server text."""
+    message = stderr.lower()
+    for markers, hint in (
+        ((b'gh006', b'gh013', b'protected branch'), 'remote branch protection or ruleset'),
+        ((b'non-fast-forward', b'fetch first', b'stale info'), 'remote changed or histories diverged'),
+        ((b'authentication failed', b'publickey', b'could not read username'), 'check Git authentication'),
+        ((b'permission to ', b'write access to repository not granted', b'error: 403'), 'check remote access'),
+        ((b'could not resolve host', b'could not resolve hostname', b'failed to connect'), 'check connectivity'),
+        ((b'permission denied', b'read-only file system', b'operation not permitted'),
+         'check client sandbox and filesystem permissions with doctor ROOT'),
+        ((b'index.lock',), 'another Git operation may hold the index'),
+        ((b'ignored by one of your', b'ignored by your'), 'inspect Git ignore rules with doctor ROOT PATH'),
+    ):
+        if any(marker in message for marker in markers):
+            return f' ({hint})'
+    return ''
 
 
 def _text(root: str | Path, *args: str, **kwargs: Any) -> str:
@@ -83,14 +105,61 @@ def _git_dir(root: str | Path) -> Path:
     return Path(_text(root, 'rev-parse', '--absolute-git-dir'))
 
 
-def target(root: str | Path, remote: str = 'origin', branch: str | None = None,
-           ref: str | None = None) -> dict[str, str]:
-    """Freeze the current branch, one push URL and exact destination ref."""
-    current = _text(root, 'symbolic-ref', '--short', 'HEAD')
+def _upstream(root: str | Path, branch: str) -> tuple[str, str] | None:
+    """Read a single branch upstream, rejecting partial or ambiguous configuration."""
+    def values(key: str) -> list[str]:
+        return _text(root, 'config', '--get-all', f'branch.{branch}.{key}', allowed_exit=(0, 1)).splitlines()
+
+    remotes, refs = values('remote'), values('merge')
+    if not remotes and not refs:
+        return None
+    if (len(remotes) != 1 or len(refs) != 1 or not refs[0].startswith('refs/heads/')
+            or remotes[0] == '.' or remotes[0].startswith('-')
+            or remotes[0] not in _text(root, 'remote').splitlines()):
+        raise GitError('The branch needs one remote upstream or an explicit publication destination')
+    _run(root, 'check-ref-format', refs[0])
+    return remotes[0], refs[0]
+
+
+def target(root: str | Path, remote: str | None = None, branch: str | None = None,
+           ref: str | None = None, *, automatic: bool = False) -> dict[str, str]:
+    """Freeze a single destination, following the upstream unless explicitly selected.
+
+    A branch with no upstream retains the original manual origin
+    workflow. Automatic publication infers only a same-name upstream with
+    unambiguous push settings. A named remote and branch override inference.
+    """
+    if any(value is not None and (not isinstance(value, str) or not value.strip())
+           for value in (remote, branch, ref)):
+        raise GitError('Publication target fields must be nonempty strings')
+    if automatic and (remote is None) != (ref is None):
+        raise GitError('Automatic publication requires both an explicit remote and ref or neither')
+    current = _text(root, 'symbolic-ref', 'HEAD').removeprefix('refs/heads/')
     branch = branch or current
     if branch != current:
         raise GitError('Task branch must be the checked-out branch')
-    urls = _text(root, 'remote', 'get-url', '--push', '--all', remote).splitlines()
+    if remote is None:
+        upstream = _upstream(root, branch)
+        if upstream:
+            remote, upstream_ref = upstream
+            ref = ref or upstream_ref
+        elif not automatic and 'origin' in _text(root, 'remote').splitlines():
+            remote = 'origin'
+        else:
+            raise GitError('Select a publication remote or configure the branch upstream')
+        push_remote = (_text(root, 'config', '--get', f'branch.{branch}.pushRemote', allowed_exit=(0, 1))
+                       or _text(root, 'config', '--get', 'remote.pushDefault', allowed_exit=(0, 1)))
+        if push_remote and push_remote != remote:
+            raise GitError('Push remote differs from upstream. Select the remote and ref explicitly')
+        if automatic:
+            push_mode = _text(root, 'config', '--get', 'push.default', allowed_exit=(0, 1)).casefold()
+            custom_push = _run(root, 'config', '--get-all', f'remote.{remote}.push', allowed_exit=(0, 1))
+            if (ref != f'refs/heads/{branch}' or custom_push
+                    or push_mode not in ('', 'simple', 'current', 'upstream', 'tracking')):
+                raise GitError('Automatic publication needs an explicit remote and ref for these push settings')
+    if not remote or remote.startswith('-') or remote == '.':
+        raise GitError('Publication requires a named remote')
+    urls = _text(root, 'remote', 'get-url', '--push', '--all', '--', remote).splitlines()
     if len(urls) != 1:
         raise GitError('Publication requires exactly one push URL')
     parsed_url = urlsplit(urls[0])
@@ -109,17 +178,25 @@ def _target_current(root: str | Path, frozen: dict[str, str]) -> None:
         raise GitError('Branch or remote push URL changed since task creation')
 
 
-def _pull_upstream(root: Path) -> tuple[str, str, str, str] | None:
-    """Resolve the checked-out branch and its single configured GitHub upstream."""
+def _pull_upstream(root: Path, *, allow_local: bool = False) -> tuple[str, str, str, str] | None:
+    """Resolve one GitHub upstream, or a registered owner's local bare remote."""
     branch = _text(root, 'symbolic-ref', '--quiet', 'HEAD', allowed_exit=(0, 1))
     if not branch.startswith('refs/heads/'):
+        return None
+    # for-each-ref exposes only the first merge ref of a multi-ref branch.
+    # Require the same unique upstream used by doctor and tracked publication.
+    try:
+        configured = _upstream(root, branch.removeprefix('refs/heads/'))
+    except GitError:
+        return None
+    if configured is None:
         return None
     fields = _text(root, 'for-each-ref', '--format=%(upstream:remotename)%00'
                    '%(upstream:remoteref)%00%(upstream)', '--', branch).split('\0')
     if len(fields) != 3:
         return None
     remote, ref, tracking = fields
-    if (not remote or remote.startswith('-') or remote == '.' or not ref.startswith('refs/heads/')
+    if (configured != (remote, ref)
             or tracking != f'refs/remotes/{remote}/{ref.removeprefix("refs/heads/")}'):
         return None
     if _text(root, 'symbolic-ref', '--quiet', tracking, allowed_exit=(0, 1)):
@@ -127,7 +204,10 @@ def _pull_upstream(root: Path) -> tuple[str, str, str, str] | None:
     url = _text(root, 'remote', 'get-url', '--all', '--', remote)
     if not re.fullmatch(r'(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)'
                         r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?', url):
-        return None
+        local = Path(url)
+        if (not allow_local or not local.is_absolute() or '\n' in url or not local.is_dir()
+                or local.resolve() != local or _text(local, 'rev-parse', '--is-bare-repository') != 'true'):
+            return None
     if _text(root, 'ls-remote', '--get-url', url) != url:
         return None
     return branch, ref, tracking, url
@@ -152,7 +232,7 @@ def _pull_skip_reason(root: Path, tasks: list[dict[str, Any]]) -> str | None:
 
 
 def pull(store: Any, root: str | Path) -> dict[str, str]:
-    """Fast-forward an explicitly selected clean owner to its GitHub upstream.
+    """Fast-forward an explicitly selected clean owner to its upstream.
 
     Args:
         store: Shared Constellation ledger used to serialize with task creation.
@@ -166,7 +246,7 @@ def pull(store: Any, root: str | Path) -> dict[str, str]:
         GitError: Git cannot read, fetch or integrate the selected upstream.
     """
     from .projects import load_projects
-    from .state import SOURCE
+    from .state import ENGIE_LEDGER, SOURCE, Store
 
     root = Path(root).resolve()
     projects = load_projects(SOURCE, state_dir=store.root)
@@ -181,14 +261,14 @@ def pull(store: Any, root: str | Path) -> dict[str, str]:
             or Path(_text(root, 'rev-parse', '--show-toplevel')).resolve() != root):
         return {'status': 'skipped', 'reason': 'Select the exact, primary Git worktree'}
 
-    # Recheck under the same locks as begin after fetching outside the ledger lock.
-    with store._begin_locked(root) as peers:
-        reason = _pull_skip_reason(root, store.list_tasks() + peers)
-        if reason:
-            return {'status': 'skipped', 'reason': reason}
-    upstream = _pull_upstream(root)
+    # No task state is written and no private ledger is consulted to find out
+    # whether there is even a change to integrate. Recheck before merging.
+    reason = _pull_skip_reason(root, store.list_tasks())
+    if reason:
+        return {'status': 'skipped', 'reason': reason}
+    upstream = _pull_upstream(root, allow_local=selected is not None)
     if upstream is None:
-        return {'status': 'skipped', 'reason': 'The current branch needs a named GitHub upstream'}
+        return {'status': 'skipped', 'reason': 'Select one GitHub upstream or a registered owner with a local bare remote'}
     branch, ref, tracking, url = upstream
     before = _text(root, 'rev-parse', '--verify', 'HEAD')
     after = remote_sha(root, {'url': url, 'ref': ref})
@@ -199,23 +279,44 @@ def pull(store: Any, root: str | Path) -> dict[str, str]:
     _run(root, 'fetch', '--no-tags', '--no-prune', '--no-prune-tags', '--refmap=',
          '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-maintenance',
          '--', url, f'{after}:{tracking}')
-    with store._begin_locked(root) as peers:
+    base = _text(root, 'merge-base', before, after, allowed_exit=(0, 1))
+    if base == after:
+        return {'status': 'ahead', 'head': before}
+    if base != before:
+        return {'status': 'skipped', 'reason': 'Local and upstream history have diverged'}
+    changed = _run(root, 'diff', '--no-renames', '--name-only', '-z', before, after, '--')
+    paths = [os.fsdecode(name) for name in changed.split(b'\0') if name]
+    changes_ignore_rules = False
+    if selected and selected.get('id') == 'omaros':
+        # Never import ledger entries, including when local capture has yet to
+        # start. An ignore file at any level can expose existing local entries.
+        ledger = ENGIE_LEDGER.as_posix().casefold()
+        ancestors = {parent.as_posix().casefold() for parent in ENGIE_LEDGER.parents}
+        ignore_files = {(parent / '.gitignore').as_posix().casefold()
+                        for parent in (ENGIE_LEDGER, *ENGIE_LEDGER.parents)}
+        for changed_name in paths:
+            name = changed_name.casefold()
+            if name == ledger or name.startswith(ledger + '/') or name in ancestors:
+                return {'status': 'skipped', 'reason': 'Review incoming paths affecting the private ledger'}
+            changes_ignore_rules |= name in ignore_files
+        if changes_ignore_rules and (root / ENGIE_LEDGER).exists():
+            return {'status': 'skipped', 'reason': 'Review incoming ignore rules for the private ledger'}
+    if not store.root.exists():
+        store = Store(store.root)
+    with store._begin_locked(root, paths) as peers:
+        if changes_ignore_rules and (root / ENGIE_LEDGER).exists():
+            return {'status': 'skipped', 'reason': 'Review incoming ignore rules for the private ledger'}
         reason = _pull_skip_reason(root, store.list_tasks() + peers)
         if reason:
             return {'status': 'skipped', 'reason': reason}
-        if _pull_upstream(root) != upstream or _text(root, 'rev-parse', '--verify', 'HEAD') != before:
+        if (_pull_upstream(root, allow_local=selected is not None) != upstream
+                or _text(root, 'rev-parse', '--verify', 'HEAD') != before):
             return {'status': 'skipped', 'reason': 'The checkout or upstream changed during fetch'}
-        base = _text(root, 'merge-base', before, after, allowed_exit=(0, 1))
-        if base == after:
-            return {'status': 'ahead', 'head': before}
-        if base != before:
-            return {'status': 'skipped', 'reason': 'Local and upstream history have diverged'}
         entries = _run(root, 'ls-files', '-v', '-z')
         if any(entry.startswith(b'S ') or entry[:1].islower() for entry in entries.split(b'\0')):
             return {'status': 'skipped', 'reason': 'The index hides worktree changes'}
-        changed = _run(root, 'diff', '--no-renames', '--name-only', '-z', before, after, '--')
-        for name in changed.split(b'\0'):
-            path = root / os.fsdecode(name)
+        for name in paths:
+            path = root / name
             if any((parent / '.git').exists() for parent in (path, *path.parents)
                    if root in parent.parents):
                 return {'status': 'skipped', 'reason': 'Incoming paths intersect a nested Git owner'}
@@ -238,9 +339,11 @@ def _paths(root: Path, paths: list[str],
         raise GitError(str(exc)) from exc
 
 
-def _staged(root: str | Path, index: Path | None = None) -> set[str]:
+def _staged(root: str | Path, index: Path | None = None, *, content_only: bool = False) -> set[str]:
+    """List staged changes, excluding intent-only placeholders for adoption."""
+    visibility = ['--ita-invisible-in-index'] if content_only else []
     return {p.decode('utf-8', 'surrogateescape') for p in
-            _run(root, 'diff', '--cached', '--name-only', '-z', '--no-renames',
+            _run(root, 'diff', '--cached', *visibility, '--name-only', '-z', '--no-renames',
                  index=index).split(b'\0') if p}
 
 
@@ -336,48 +439,72 @@ def _worktree_snapshot(root: str | Path, paths: list[str],
     return result
 
 
-DEFAULT_PRIVATE = frozenset({'private', 'conversations', 'conversation_archives',
+AMBIGUOUS_COMPONENTS = frozenset({'private', 'sessions'})
+DEFAULT_PRIVATE = frozenset({'conversations', 'conversation_archives',
                              'transcripts', 'secrets', '.env', 'auth.json',
-                             'sessions', 'rollouts', 'daemon_logs', 'sync_state',
+                             'rollouts', 'daemon_logs', 'sync_state',
                              '.sync_state', 'turn_states', 'archived_sessions',
                              'credentials.json', '.netrc', 'id_rsa', 'id_ed25519',
                              '.playwright-mcp'})
 
 
-def private_path(path: str, policy: dict[str, Any] | None = None) -> bool:
-    """Recognize private paths without reading their contents.
+def private_reason(path: str, policy: dict[str, Any] | None = None) -> str | None:
+    """Explain the first applicable tracked-publication restriction by category.
 
-    Project policy adds ``private_prefixes`` and ``private_components``. Defaults
-    cannot be removed by a project. Generic words such as 'logs' or 'manifests'
-    are not globally blocked because build manifests and application logs can
-    legitimately be source; owners must declare their private directories.
+    Only an ambiguous directory name can be disambiguated by the owner.
+    A reviewed source path never overrides credentials, runtime data, or an
+    explicit project restriction. No file contents are read.
     """
     policy = policy or {}
     parts = PurePosixPath(path).parts
     lowered = {p.casefold() for p in parts}
-    if lowered & (DEFAULT_PRIVATE | {p.casefold() for p in policy.get('private_components', [])}):
-        return True
+    if lowered & DEFAULT_PRIVATE:
+        return 'protected_component'
     folded_path = path.casefold()
     name = parts[-1].casefold() if parts else ''
     # These identify runtime/private material even when it was force-added or
     # later deleted. Source scripts such as conversations_sync_daemon.py remain
     # ordinary code: classify the data suffix, not merely the word 'daemon'.
     if any(part.casefold().endswith('_conversations') for part in parts):
-        return True
-    if ((name.startswith('.env.') and name != '.env.example')
+        return 'conversation_archive'
+    if ((name.startswith('.env.') and name != '.env.example') or name.endswith(('.key', '.pem'))
             or name.startswith('rollout-')
             or ('_daemon.' in name and name.endswith(('.json', '.jsonl', '.sqlite', '.db', '.log', '.err')))
             or ('_daemon.log' in name)
             or ('conversation' in name and name.endswith(('.json', '.jsonl', '.log')))):
-        return True
+        return 'runtime_or_secret'
     if any(folded_path == prefix or folded_path.startswith(prefix + '/')
            for prefix in ('.claude/cache', '.claude/logs', '.codex/cache', '.codex/logs')):
-        return True
-    return any(folded_path == prefix.casefold().rstrip('/') or folded_path.startswith(prefix.casefold().rstrip('/') + '/')
-               for prefix in policy.get('private_prefixes', [])) or any(
-                   fnmatch.fnmatchcase(folded_path, pattern.casefold())
-                   or fnmatch.fnmatchcase('/' + folded_path, pattern.casefold())
-                   for pattern in policy.get('private_patterns', []))
+        return 'runtime_or_secret'
+    if 'sessions' in lowered and lowered.intersection({'.codex', '.claude', '.copilot'}):
+        return 'runtime_or_secret'
+    if lowered.intersection(p.casefold() for p in policy.get('private_components', [])):
+        return 'project_component'
+    for prefix in policy.get('private_prefixes', []):
+        prefix = prefix.casefold().rstrip('/')
+        if folded_path == prefix or folded_path.startswith(prefix + '/'):
+            return 'project_prefix'
+    for pattern in policy.get('private_patterns', []):
+        if (fnmatch.fnmatchcase(folded_path, pattern.casefold())
+                or fnmatch.fnmatchcase('/' + folded_path, pattern.casefold())):
+            return 'project_pattern'
+    if lowered & AMBIGUOUS_COMPONENTS and path not in policy.get('source_paths', ()):
+        return 'ambiguous_name'
+    return None
+
+
+def private_path(path: str, policy: dict[str, Any] | None = None) -> bool:
+    """Check the tracked policy, independently of Git ignore rules or remote visibility."""
+    return private_reason(path, policy) is not None
+
+
+def require_publishable_paths(paths: Sequence[str], policy: dict[str, Any]) -> None:
+    """Reject an ineligible tracked path before reserving it or reading its bytes."""
+    removed = set(policy.get('remove_paths', []))
+    for path in paths:
+        if path not in removed and (reason := private_reason(path, policy)):
+            raise GitError(f'Private paths cannot enter a publication candidate ({reason}). '
+                           'Use doctor ROOT PATH to inspect the rule without opening the file')
 
 
 def _configured_pre_commit(root: Path) -> bool:
@@ -451,7 +578,7 @@ def _guard_paths(root: str | Path, policy: dict[str, Any], event: str) -> list[P
     return retained
 
 
-def _guard_command(root: Path, executable: Path) -> list[str]:
+def _guard_command(root: str | Path, executable: Path) -> list[str]:
     """Resolve one preserved project hook to its platform interpreter.
 
     Executables on Unix run directly. With Git for Windows, run PE executables
@@ -539,10 +666,10 @@ def candidate(root: str | Path, paths: list[str], target: dict[str, str],
     if any(entry.rsplit(' ', 1)[-1] != '0'
            for entries in scoped_index.values() for entry in entries):
         raise GitError('Resolve unmerged scoped index entries before publication')
-    if (_staged(root) & set(paths)) - adopted_names:
+    staged = _staged(root) & set(paths)
+    if staged - adopted_names:
         raise GitError('Scope overlaps already staged work')
-    if any(private_path(path, policy) for path in paths if path not in removed):
-        raise GitError('Private paths cannot enter a publication candidate')
+    require_publishable_paths(paths, policy)
     parent = _text(root, 'rev-parse', 'HEAD')
     parent_entries = _tree_entries(root, parent)
     for name in paths:
@@ -560,11 +687,15 @@ def candidate(root: str | Path, paths: list[str], target: dict[str, str],
                  data=_path_input(sorted(removed)), index=index)
         added = [name for name in paths if name not in removed
                  and (worktree[name] is not None or name in parent_entries)]
-        ordinary = [name for name in added if name not in adopted_names]
+        # A declaration alone cannot opt an ignored file into the index.
+        # A staged deletion or intent to add has no staged content to adopt.
+        adopted_content = ({name for name in staged if scoped_index[name]} & _staged(root, content_only=True)
+                           if staged else set())
+        ordinary = [name for name in added if name not in adopted_content]
         if ordinary:
             _run(root, 'add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul',
                  data=_path_input(ordinary), index=index)
-        adopted_files = [name for name in added if name in adopted_names]
+        adopted_files = [name for name in added if name in adopted_content]
         if adopted_files:
             # Existing staging is an explicit adoption contract, including
             # files deliberately staged despite an ignore rule. Only those
@@ -929,12 +1060,21 @@ def check_outgoing(root: str | Path, local: str, remote: str,
     The path, mode and object ID must match. A new ref has an empty baseline.
     """
     commits = _outgoing(root, local, remote)
-    remote_entries = _tree_entries(root, remote) if commits and remote.strip('0') else {}
     for sha in commits:
-        outgoing_entries = _tree_entries(root, sha)
-        if any(entry != remote_entries.get(path) and private_path(path, policy)
-               for path, entry in outgoing_entries.items()):
-            raise GitError('Outgoing history contains a new or changed private path')
+        names: Iterator[str]
+        if remote.strip('0'):
+            # Compare each tree to the destination, not just to its parent.
+            # Git can skip identical subtrees. Exclude only deletions, which
+            # cannot introduce data. Mode changes and rename targets count.
+            changed = _run(root, 'diff-tree', '--no-commit-id', '--name-only', '-r', '-z',
+                           '--no-renames', '--ignore-submodules=none', '--diff-filter=d',
+                           remote, sha, '--')
+            names = (name.decode('utf-8', 'surrogateescape') for name in changed.split(b'\0') if name)
+        else:
+            names = iter(_tree_entries(root, sha))
+        for path in names:
+            if reason := private_reason(path, policy):
+                raise GitError(f'Outgoing history contains a new or changed private path ({reason}, commit {sha[:12]})')
     return commits
 
 
@@ -1197,6 +1337,25 @@ def _resume_publication(store: Any, task: dict[str, Any]) -> str | None:
     return None
 
 
+def _check_publication_base(store: Any, task: dict[str, Any]) -> None:
+    """Catch an incompatible outgoing history before adding a local commit.
+
+    The remote query runs outside the shared lock. This is an early diagnostic,
+    not a substitute for rechecking every outgoing commit at push time.
+    """
+    root, frozen = task['root'], task['target']
+    _target_current(root, frozen)
+    head = _text(root, 'rev-parse', '--verify', 'HEAD')
+    old = remote_sha(root, frozen)
+    if head == old:
+        return
+    approved = _approved(store, root)
+    for sha in _outgoing(root, head, old or '0' * len(head)):
+        if sha not in approved or approved[sha]['target'] != frozen:
+            raise GitError(f'Existing commit {sha[:12]} lacks review for this destination. '
+                           'No new commit created. Inspect outgoing history and the authorized Git destination')
+
+
 def publish(store: Any, task_id: str, message: str | None = None) -> str:
     """Publish a ready task or resume its recorded Git transaction.
 
@@ -1218,6 +1377,14 @@ def publish(store: Any, task_id: str, message: str | None = None) -> str:
         raise GitError('A local task cannot publish')
     if (sha := _resume_publication(store, task)) is not None:
         return sha
+    try:
+        _check_publication_base(store, task)
+    except GitError:
+        # A concurrent publisher can advance both HEAD and the remote between
+        # the two reads. Only a durable receipt for this task permits recovery.
+        if (sha := _resume_publication(store, store.get(task_id))) is not None:
+            return sha
+        raise
     try:
         commit(store, task_id, message)
     except _RecordedPublication:

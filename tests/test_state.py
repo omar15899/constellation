@@ -8,8 +8,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from constellation.state import StateError, Store, fingerprint, ready
+from constellation.state import (ENGIE_LEDGER, ENGIE_PRIVATE, StateError, Store, fingerprint,
+                                 intersects_engie_private, ready)
 
 
 class StateTests(unittest.TestCase):
@@ -62,6 +64,26 @@ class StateTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(StateError):
                 self.begin("conflict", {path: "second-author"})
 
+    @unittest.skipUnless(os.name == "posix", "Private capture is POSIX-only")
+    def test_stale_private_binding_only_affects_overlapping_scopes(self):
+        # Use a real temporary Git owner and a deliberately stale identity.
+        source = self.base / "source"
+        (source / "profiles").mkdir(parents=True)
+        (source / "profiles/projects.json").write_text(json.dumps({"projects": [{
+            "id": "omaros", "root": str(self.root.resolve()), "management": "native",
+            "filesystem_identity": {"owner": [0, 0], "git_dir": [0, 0]}}]}))
+        (self.root / ENGIE_LEDGER).mkdir(parents=True)
+        private = ENGIE_PRIVATE.as_posix()
+        self.assertTrue(intersects_engie_private([private.upper().replace("/", "\\")]))
+        self.assertTrue(intersects_engie_private([ENGIE_PRIVATE.parent.as_posix()]))
+        with patch("constellation.state.SOURCE", source):
+            self.begin(assignments={"a.txt": "author", private + "Sibling/file.md": "author"})
+            with self.assertRaisesRegex(ValueError, "filesystem identity changed"):
+                self.store.begin("overlap", self.root, "Reserve a synthetic note",
+                                 {private.lower() + "/Topics/note.md": "author"},
+                                 coordinator="coordinator", mode="local")
+        self.assertEqual([task["id"] for task in self.store.active()], ["task"])
+
     def test_reject_traversal_directory_symlink_and_nested_owner(self):
         (self.root / "alias").symlink_to(self.base, target_is_directory=True)
         nested = self.root / "nested"
@@ -76,13 +98,53 @@ class StateTests(unittest.TestCase):
         (self.root / "a.txt").write_text("candidate\n")
         self.successful_check()
         observed = fingerprint(self.store.get("task"))
-        for author in ("native-author", "native-coordinator"):
+        for author in ("native-author", "native-coordinator", "session", " native-author"):
             with self.assertRaises(StateError):
                 self.store.review("task", author, "Looks good", expected_fingerprint=observed)
         (self.root / "a.txt").write_text("changed after inspection\n")
         with self.assertRaises(StateError):
             self.store.review("task", "reviewer", "Looks good", expected_fingerprint=observed)
         self.assertFalse(self.store.status("task")["gate"]["ready"])
+
+    def test_all_named_reviewers_must_approve_the_current_fingerprint(self):
+        reviewers = ["native-reviewer", "specialist"]
+        self.store.begin("task", self.root, "Review changes", {"a.txt": "author"},
+                         coordinator="coordinator", mode="local", required_reviewers=reviewers)
+        self.successful_check()
+        task = self.store.get("task")
+        observed = fingerprint(task)
+        self.assertNotEqual(observed, fingerprint({**task, "required_reviewers": reviewers[:1]}))
+        self.approve()
+        self.approve()  # A retry cannot count as another reviewer.
+        self.store.review("task", "extra", "Additional review", expected_fingerprint=observed)
+        gate = self.store.status("task")["gate"]
+        self.assertEqual(gate["missing_reviewers"], ["specialist"])
+        self.assertFalse(gate["ready"])
+        with self.assertRaisesRegex(StateError, "specialist"):
+            self.store.finish("task")
+        self.store.review("task", "specialist", "Reviewed data flow", expected_fingerprint=observed)
+        self.assertEqual(ready(self.store.get("task")), observed)
+        self.store.review("task", "extra", "Found an issue", "reject", expected_fingerprint=observed)
+        self.assertFalse(self.store.status("task")["gate"]["ready"])
+        self.successful_check()
+        self.assertEqual(self.store.status("task")["gate"]["missing_reviewers"], reviewers)
+
+    def test_reviewer_ids_cannot_collide_with_authors_or_sessions(self):
+        def begin(reviewers):
+            return self.store.begin("task", self.root, "Review changes", {"a.txt": "author"},
+                                    coordinator="coordinator", session_id="session",
+                                    actor_sessions={"author": "alias"}, required_reviewers=reviewers)
+
+        for reviewers in ([], ["a", "a"], [""], [" a"], [1], "reviewer",
+                          ["coordinator"], ["author"], ["session"], ["alias"]):
+            with self.subTest(reviewers=reviewers), self.assertRaises(StateError):
+                begin(reviewers)
+        before = begin(["reviewer"])
+        for changes in ({"author": "reviewer"}, {"author": "author", "session_id": "reviewer"},
+                        {"author": "author", "owner_session_id": "reviewer"}):
+            with self.subTest(changes=changes), self.assertRaises(StateError):
+                self.store.assign("task", "a.txt", reason="Transfer ownership", **changes)
+        self.assertEqual(self.store.get("task"), before)
 
     def test_post_review_edit_invalidates_approval_and_check(self):
         self.begin()

@@ -31,7 +31,7 @@ class StateError(ValueError):
     """A task would violate scope, evidence or publication invariants."""
 
 
-PUBLICATION_PATH_OPTIONS = ("adopt_staged_paths", "remove_paths", "symlink_paths")
+PUBLICATION_PATH_OPTIONS = ("adopt_staged_paths", "source_paths", "remove_paths", "symlink_paths")
 ENGIE_PRIVATE = PurePosixPath("06_Knowledge_Base/Mathematics/Finance/ENGIE/Private")
 ENGIE_LEDGER = ENGIE_PRIVATE / ".learning/task-ledger"
 ENGIE_ROUTE = "engie-learning"
@@ -141,6 +141,11 @@ def git(root: Path, *args: str) -> str:
         raise StateError("Git metadata could not be read") from error
 
 
+def _valid_actor_id(name: object) -> bool:
+    """Reject padded or malformed IDs instead of treating them as new actors."""
+    return isinstance(name, str) and bool(name) and name == name.strip() and name.isprintable()
+
+
 def validate_paths(root: Path, assignments: Mapping[str, str],
                    policy: Mapping[str, Any] | None = None) -> dict[str, str]:
     """Validate exact ownership and explicit publication path capabilities.
@@ -148,9 +153,10 @@ def validate_paths(root: Path, assignments: Mapping[str, str],
     Args:
         root: Canonical Git worktree root.
         assignments: Exact relative file paths mapped to native author IDs.
-        policy: Optional exact path lists for adopting staging, removing index
-            entries, and publishing leaf symbolic links. A removal concerns
-            only this owner's Git tree; its worktree path is never followed.
+        policy: Optional exact path lists for adopting staging, identifying
+            reviewed source files, removing index entries and publishing leaf
+            symbolic links. A removal affects only this owner's Git tree.
+            Its worktree path is never followed.
 
     Returns:
         A sorted copy of the validated assignment map.
@@ -170,7 +176,7 @@ def validate_paths(root: Path, assignments: Mapping[str, str],
         if not isinstance(value, str):
             raise StateError("Assignments require literal relative file paths")
         path = PurePosixPath(value)
-        if (not isinstance(author, str) or not author.strip() or not value
+        if (not _valid_actor_id(author) or not value
                 or path.is_absolute() or str(path) != value or "\\" in value
                 or any(part.casefold() in {"..", ".", ".git"} for part in path.parts)
                 or any(ord(character) < 32 for character in value)):
@@ -197,6 +203,8 @@ def validate_paths(root: Path, assignments: Mapping[str, str],
     symlinks = capabilities["symlink_paths"]
     if removals & symlinks:
         raise StateError("A path cannot be both removed and published as a link")
+    if capabilities["source_paths"] & (removals | symlinks):
+        raise StateError("source_paths cannot include removals or symbolic links")
 
     owner_by_parent: dict[Path, Path] = {}
     for value in assignments:
@@ -237,6 +245,30 @@ def validate_paths(root: Path, assignments: Mapping[str, str],
     return {name: assignments[name] for name in names}
 
 
+def owner_profile(root: Path) -> dict[str, Any] | None:
+    """Resolve one checkout's restrictions without opening its instruction files.
+
+    Linked worktrees share the primary owner's history. The canonical private
+    capture root remains protected even if the local registry also designates
+    another checkout for project work.
+    """
+    from .projects import load_projects
+
+    roots = {root}
+    if (root / ".git").is_file():
+        common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+        if common.name == ".git":
+            roots.add(common.parent)
+    matches = [row for row in load_projects(SOURCE) if Path(row["root"]).resolve() in roots]
+    vault = _engie_project()
+    if (vault and Path(vault["root"]).resolve() in roots
+            and not any(row.get("id") == vault["id"] for row in matches)):
+        matches.append(vault)
+    if len(matches) > 1:
+        raise StateError("Conflicting project registrations for the same Git owner")
+    return matches[0] if matches else None
+
+
 def effective_policy(root: str | Path, supplied: Mapping[str, Any] | None = None, *,
                      engie_learning: bool = False) -> dict[str, Any]:
     """Add current central restrictions and bind the relevant owner instructions.
@@ -248,9 +280,7 @@ def effective_policy(root: str | Path, supplied: Mapping[str, Any] | None = None
     """
     root = Path(root).resolve()
     policy = dict(supplied or {})
-    from .projects import load_projects
-    selected = (_engie_project() if engie_learning else next(
-        (project for project in load_projects(SOURCE) if Path(project["root"]).resolve() == root), None))
+    selected = _engie_project() if engie_learning else owner_profile(root)
     policy["private_patterns"] = sorted(set(policy.get("private_patterns", []))
         | set((selected or {}).get("private_patterns", [])))
     chain = policy.get("preserve_git_hook_chain") or []
@@ -282,23 +312,25 @@ def artifact_fingerprint(task: Mapping[str, Any], candidate_value: Any = None) -
     if task.get("mode", "publish") == "local" and any(
             policy.get(option) for option in PUBLICATION_PATH_OPTIONS):
         raise StateError("Publication path capabilities require publication mode")
-    from .git import private_path
+    from .git import private_reason
 
     instructions: dict[str, str | None] = {}
     instruction_parents = {root}
     for name in task["paths"]:
-        # Bind accessible public ancestor rules even for index-only removals,
-        # but never enter a private subtree or follow a replaced skill link.
+        # Include the owner instructions for explicitly named source, even
+        # when a directory name such as 'private' would normally be ambiguous.
+        source = name in policy.get("source_paths", ()) and private_reason(name, policy) is None
         parent = root
         for part in PurePosixPath(name).parts[:-1]:
             parent /= part
-            if private_path(parent.relative_to(root).as_posix(), policy) or parent.is_symlink():
+            reason = private_reason(parent.relative_to(root).as_posix(), policy)
+            if (reason and not (source and reason == "ambiguous_name")) or parent.is_symlink():
                 break
             instruction_parents.add(parent)
     for parent in sorted(instruction_parents):
         instruction = parent / "AGENTS.md"
         relative_instruction = instruction.relative_to(root).as_posix()
-        if private_path(relative_instruction, policy):
+        if private_reason(relative_instruction, policy) not in {None, "ambiguous_name"}:
             continue
         if instruction.is_symlink() or (instruction.exists() and not instruction.is_file()):
             raise StateError("Applicable instructions must be regular files")
@@ -330,8 +362,10 @@ def artifact_fingerprint(task: Mapping[str, Any], candidate_value: Any = None) -
                 "coordinator": task["coordinator"],
                 "owner_session_id": task.get("session_id", task["coordinator"]),
                 "required_checks": task["required_checks"]}
-    if "publication_message" in task:
-        contract["publication_message"] = task["publication_message"]
+    # Omitted options must not change the digest of an existing contract.
+    for key in ("publication_message", "required_reviewers"):
+        if key in task:
+            contract[key] = task[key]
     return digest(contract)
 
 
@@ -351,6 +385,27 @@ def authors(task: Mapping[str, Any]) -> set[str]:
         author for identities in task.get("authors", {}).values() for author in identities} | {
         session for sessions in task.get("actor_session_history", {}).values() for session in sessions
     } | set(task.get("actor_sessions", {}).values())
+
+
+def _excluded_reviewers(task: Mapping[str, Any]) -> set[str]:
+    """Exclude authors, the coordinator and their current and earlier sessions."""
+    excluded = authors(task) | {task["coordinator"], task.get("session_id", task["coordinator"])}
+    for change in task.get("assignment_history", []):
+        if change.get("previous_owner_session_id"):
+            excluded.add(change["previous_owner_session_id"])
+    return excluded
+
+
+def _validate_reviewers(task: Mapping[str, Any]) -> None:
+    """Keep commissioned reviewers independent across author and session changes."""
+    if "required_reviewers" not in task:
+        return
+    reviewers = task["required_reviewers"]
+    if (not isinstance(reviewers, list) or not reviewers or not all(map(_valid_actor_id, reviewers))
+            or len(set(reviewers)) != len(reviewers)):
+        raise StateError("required_reviewers must list unique nonempty native reviewer IDs")
+    if _excluded_reviewers(task).intersection(reviewers):
+        raise StateError("Required reviewers must be independent of authors and the coordinator")
 
 
 def _record_actor_sessions(task: dict[str, Any], updates: Mapping[str, str], *,
@@ -374,8 +429,7 @@ def _record_actor_sessions(task: dict[str, Any], updates: Mapping[str, str], *,
     for actor, session in current.items():
         history.setdefault(actor, []).append(session)
     for actor, session in updates.items():
-        if (not isinstance(actor, str) or actor not in known or not isinstance(session, str)
-                or not session.strip() or session != session.strip()):
+        if not isinstance(actor, str) or actor not in known or not _valid_actor_id(session):
             raise StateError("Session aliases require declared native actors and exact nonempty IDs")
         current[actor] = session
         history.setdefault(actor, []).append(session)
@@ -401,6 +455,33 @@ def _record_actor_sessions(task: dict[str, Any], updates: Mapping[str, str], *,
             for legacy, actor in sorted(corrections.items())]
 
 
+def _gate(task: Mapping[str, Any]) -> dict[str, Any]:
+    """Evaluate checks and all reviewers against the same candidate snapshot."""
+    artifact = artifact_fingerprint(task)
+    current = digest({"artifact": artifact, "checks": task["checks"]})
+    gate: dict[str, Any] = {"ready": False, "fingerprint": current}
+    # A corrected report supersedes an earlier verdict from the same reviewer.
+    excluded = _excluded_reviewers(task)
+    verdicts = {report["reviewer"]: report["verdict"] for report in task["reviews"]
+                if report["fingerprint"] == current and report["reviewer"] not in excluded}
+    if "required_reviewers" in task:
+        _validate_reviewers(task)
+        gate["missing_reviewers"] = [name for name in task["required_reviewers"]
+                                     if verdicts.get(name) != "approve"]
+    for check_id in task["required_checks"]:
+        check = task["checks"].get(check_id, {})
+        if (check.get("status") != "passed" or check.get("returncode") != 0
+                or check.get("fingerprint") != artifact):
+            return {**gate, "reason": "Required check is missing, failed or stale: " + check_id}
+    if "reject" in verdicts.values():
+        return {**gate, "reason": "A current independent review rejects this candidate"}
+    if gate.get("missing_reviewers"):
+        return {**gate, "reason": "Missing current approvals: " + ", ".join(gate["missing_reviewers"])}
+    if "approve" not in verdicts.values():
+        return {**gate, "reason": "Current independent approval is missing"}
+    return {**gate, "ready": True}
+
+
 def ready(task: Mapping[str, Any]) -> str:
     """Require current successful checks and independent approval.
 
@@ -410,25 +491,10 @@ def ready(task: Mapping[str, Any]) -> str:
     Raises:
         StateError: Evidence is missing, failed, stale or not independent.
     """
-    artifact = artifact_fingerprint(task)
-    current = digest({"artifact": artifact, "checks": task["checks"]})
-    for check_id in task["required_checks"]:
-        check = task["checks"].get(check_id, {})
-        if (check.get("status") != "passed" or check.get("returncode") != 0
-                or check.get("fingerprint") != artifact):
-            raise StateError("Required check is missing, failed or stale: " + check_id)
-    author_ids = authors(task)
-    # The latest report from each reviewer governs; an old approval cannot hide
-    # a later rejection, while a corrected re-review remains possible.
-    reports = {report["reviewer"]: report for report in task["reviews"]
-               if report["fingerprint"] == current}
-    independent = [report for reviewer, report in reports.items()
-                   if reviewer not in author_ids and reviewer != task["coordinator"]]
-    if any(report["verdict"] == "reject" for report in independent):
-        raise StateError("A current independent review rejects this candidate")
-    if not any(report["verdict"] == "approve" for report in independent):
-        raise StateError("Current independent approval is missing")
-    return current
+    gate = _gate(task)
+    if not gate["ready"]:
+        raise StateError(gate["reason"])
+    return gate["fingerprint"]
 
 
 def _require_mutable_evidence(task: Mapping[str, Any]) -> None:
@@ -473,6 +539,25 @@ def _flock(descriptor: int, *, shared: bool) -> Iterator[None]:
         fcntl.flock(descriptor, fcntl.LOCK_UN)
 
 
+def _overlap(left: str, right: str) -> bool:
+    """Compare two normalized relative paths on component boundaries."""
+    return left == right or left.startswith(right + "/") or right.startswith(left + "/")
+
+
+def intersects_engie_private(paths: Iterable[str]) -> bool:
+    """Check repository-relative names for the private area or any ancestor.
+
+    Args:
+        paths: Literal names from a validated contract or a Git tree diff.
+
+    Returns:
+        Whether a reservation could overlap, without opening the private ledger.
+    """
+    private = ENGIE_PRIVATE.as_posix().casefold()
+    return any(_overlap(PurePosixPath(path.replace("\\", "/")).as_posix().casefold(), private)
+               for path in paths)
+
+
 def require_unowned_paths(root: Path, paths: Iterable[str],
                           tasks: Iterable[Mapping[str, Any]]) -> None:
     """Raise when an unfinished task for the same root overlaps a requested path."""
@@ -481,8 +566,7 @@ def require_unowned_paths(root: Path, paths: Iterable[str],
         if task["status"] == "closed" or task["root"] != str(root):
             continue
         occupied = {name.casefold() for name in task["paths"]}
-        if any(a == b or a.startswith(b + "/") or b.startswith(a + "/")
-               for a in incoming for b in occupied):
+        if any(_overlap(a, b) for a in incoming for b in occupied):
             raise StateError("Another unfinished task owns part of this scope: " + task["id"])
 
 
@@ -539,8 +623,12 @@ class Store:
             os.close(descriptor)
 
     @contextmanager
-    def _begin_locked(self, root: Path) -> Iterator[list[dict[str, Any]]]:
+    def _begin_locked(self, root: Path, paths: Iterable[str] | None = None) -> Iterator[list[dict[str, Any]]]:
+        """Observe private reservations only for overlapping or unknown scopes."""
         with self._lock():
+            if paths is not None and not intersects_engie_private(paths):
+                yield []
+                return
             private = EngieLearningStore.existing({root})
             if private is None:
                 yield []
@@ -613,8 +701,9 @@ class Store:
               session_id: str | None = None,
               actor_sessions: Mapping[str, str] | None = None,
               mode: str = "publish",
-              remote: str = "origin", branch: str | None = None,
+              remote: str | None = None, branch: str | None = None,
               ref: str | None = None, required_checks: Sequence[str] = ("default",),
+              required_reviewers: list[str] | None = None,
               policy: dict[str, Any] | None = None,
               publication_message: str | None = None) -> dict[str, Any]:
         """Freeze scope and publication target before changing files.
@@ -622,7 +711,9 @@ class Store:
         Existing task IDs and overlapping unfinished scopes fail closed. A query
         needs no task; every change records at least one required behavior check.
         An authorized publication message opts a publish task into automatic
-        publication after the CLI records a current independent approval.
+        publication once the CLI records the final required approval. Supply
+        required_reviewers to require all listed native IDs on the same version.
+        Without the list a single current independent approval suffices.
         """
         root = Path(root).expanduser()
         if IS_WINDOWS:
@@ -636,8 +727,10 @@ class Store:
             if (not isinstance(publication_message, str) or not publication_message.strip()
                     or "\0" in publication_message):
                 raise StateError("Automatic publication requires a nonempty commit message")
-        if not requirement.strip() or not coordinator.strip():
+        if not requirement.strip() or not _valid_actor_id(coordinator):
             raise StateError("A change needs a requirement and coordinator ID")
+        if session_id is not None and not _valid_actor_id(session_id):
+            raise StateError("The owning session requires an exact nonempty native ID")
         if Path(git(root, "rev-parse", "--show-toplevel")).resolve() != root:
             raise StateError("Root must be the exact Git owner")
         engie_learning = isinstance(self, EngieLearningStore)
@@ -647,7 +740,7 @@ class Store:
             raise StateError("Publication path capabilities require publication mode")
         if engie_learning:
             validate_engie_scope(root, list(owners))
-        from .git import _run, target as publication_target
+        from .git import _run, require_publishable_paths, target as publication_target
 
         removals = set(policy.get("remove_paths", []))
         if removals:
@@ -663,7 +756,10 @@ class Store:
         checks = list(required_checks)
         if not checks or len(set(checks)) != len(checks) or not all(checks):
             raise StateError("Declare unique required checks")
-        target = publication_target(root, remote, branch, ref) if mode == "publish" else None
+        target = None
+        if mode == "publish":
+            require_publishable_paths(list(owners), policy)
+            target = publication_target(root, remote, branch, ref, automatic=publication_message is not None)
         task = {"schema": 1, "id": task_id, "root": str(root),
                 "requirement": requirement, "assignments": owners, "paths": list(owners),
                 "authors": {path: [author] for path, author in owners.items()},
@@ -675,10 +771,13 @@ class Store:
                 "milestones": [], "publication": {}, "created": now(), "status": "open"}
         if publication_message is not None:
             task["publication_message"] = publication_message
+        if required_reviewers is not None:
+            task["required_reviewers"] = required_reviewers
         if engie_learning:
             task["ledger"] = ENGIE_ROUTE
         _record_actor_sessions(task, actor_sessions if actor_sessions is not None else {})
-        with self._begin_locked(root) as peers:
+        _validate_reviewers(task)
+        with self._begin_locked(root, owners) as peers:
             if self._path(task_id).exists():
                 raise StateError("Task already exists; resume it instead")
             if any(other["id"].casefold() == task_id.casefold() for other in peers):
@@ -716,11 +815,10 @@ class Store:
         Returns:
             Updated task; its previous checks and reviews remain as stale history.
         """
-        if (not isinstance(path, str) or not isinstance(author, str) or not author.strip()
+        if (not isinstance(path, str) or not _valid_actor_id(author)
                 or not isinstance(reason, str) or not reason.strip()):
             raise StateError("Reassignment needs a native author ID and a reason")
-        if owner_session_id is not None and (not isinstance(owner_session_id, str)
-                or not owner_session_id.strip() or owner_session_id != owner_session_id.strip()):
+        if owner_session_id is not None and not _valid_actor_id(owner_session_id):
             raise StateError("The owning session requires an exact nonempty native ID")
         with self.locked(task_id) as task:
             from .git import _journal_path
@@ -753,6 +851,7 @@ class Store:
                 "previous_owner_session_id": previous_owner_session,
                 "owner_session_id": task.get("session_id", task["coordinator"]),
                 "identity_corrections": corrections})
+            _validate_reviewers(task)
         return task
 
     def check(self, task_id: str, check_id: str, argv: Sequence[str], *,
@@ -816,11 +915,11 @@ class Store:
         The reviewer must supply the fingerprint obtained before review. This
         prevents a changed artifact being silently relabelled as reviewed.
         """
-        if not reviewer.strip() or not evidence.strip() or verdict not in {"approve", "reject"}:
+        if not _valid_actor_id(reviewer) or not evidence.strip() or verdict not in {"approve", "reject"}:
             raise StateError("Review needs an identity, evidence and a supported verdict")
         with self.locked(task_id) as task:
             _require_mutable_evidence(task)
-            if reviewer in authors(task) or reviewer == task["coordinator"]:
+            if reviewer in _excluded_reviewers(task):
                 raise StateError("Authors and coordinator cannot approve their own change")
             current = fingerprint(task)
             if task["status"] != "open" or expected_fingerprint != current:
@@ -833,13 +932,10 @@ class Store:
     def status(self, task_id: str) -> dict[str, Any]:
         """Return task state and independently recomputed readiness."""
         task = self.get(task_id)
-        current = None
         try:
-            current = fingerprint(task)
-            ready(task)
-            gate = {"ready": True, "fingerprint": current}
+            gate = _gate(task)
         except (ValueError, RuntimeError) as error:
-            gate = {"ready": False, "fingerprint": current, "reason": str(error)}
+            gate = {"ready": False, "fingerprint": None, "reason": str(error)}
         return {**task, "gate": gate}
 
     def finish(self, task_id: str) -> dict[str, Any]:
@@ -1002,7 +1098,7 @@ class EngieLearningStore(Store):
                     yield
 
     @contextmanager
-    def _begin_locked(self, root: Path) -> Iterator[list[dict[str, Any]]]:
+    def _begin_locked(self, root: Path, paths: Iterable[str] | None = None) -> Iterator[list[dict[str, Any]]]:
         # Make the private lock visible first. Take existing general locks before
         # locking it, in the same order as a general begin observing this ledger.
         # If a general lock does not exist yet, its first writer will see this
@@ -1011,6 +1107,8 @@ class EngieLearningStore(Store):
         configured = Store(read_only=True)
         legacy = [default] if configured.root == default.root else [default, configured]
         with self._lock_file(write=True, create=True) as descriptor, ExitStack() as observers:
+            if descriptor is None:
+                raise StateError("The private task lock could not be created")
             for store in legacy:
                 observers.enter_context(store._observe())
             with _flock(descriptor, shared=False):
@@ -1063,6 +1161,8 @@ class EngieLearningStore(Store):
         """Write an owner-only record atomically inside the fixed tasks directory."""
         destination = self._path(task["id"])
         with self._directory(tasks=True, create=True) as directory:
+            if directory is None:
+                raise StateError("The private task directory could not be created")
             temporary = ".task-" + uuid.uuid4().hex
             descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
                                  0o600, dir_fd=directory)

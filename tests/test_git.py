@@ -65,6 +65,55 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(sha, git.push(self.store, 'change'))
         self.assertEqual(sha, run(self.root, 'ls-remote', 'origin', 'refs/heads/main').split()[0])
 
+    def test_publication_follows_the_configured_remote_and_remote_branch(self):
+        run(self.root, 'remote', 'rename', 'origin', 'team')
+        run(self.root, 'branch', '-m', 'topic')
+        destination = git.target(self.root)
+        self.assertEqual((destination['remote'], destination['branch'], destination['ref']),
+                         ('team', 'topic', 'refs/heads/main'))
+        run(self.root, 'config', 'push.default', 'current')
+        with self.assertRaisesRegex(git.GitError, 'explicit remote and ref'):
+            git.target(self.root, automatic=True)
+        self.assertEqual(destination, git.target(self.root, 'team', ref='refs/heads/main', automatic=True))
+        run(self.root, 'config', 'branch.topic.pushRemote', 'other')
+        with self.assertRaisesRegex(git.GitError, 'differs from upstream'):
+            git.target(self.root, automatic=True)
+        run(self.root, 'branch', '--unset-upstream')
+        with self.assertRaisesRegex(git.GitError, 'configure the branch upstream'):
+            git.target(self.root, automatic=True)
+
+    def test_automatic_destination_respects_custom_push_settings(self):
+        self.assertEqual(git.target(self.root), git.target(self.root, automatic=True))
+        for options in ({'ref': ''}, {'ref': 'refs/heads/topic'}, {'remote': 'origin'}):
+            with self.subTest(options=options), self.assertRaises(git.GitError):
+                git.target(self.root, automatic=True, **options)
+        for key, value in (('remote.origin.push', 'refs/heads/main:refs/heads/staging'),
+                           ('push.default', 'nothing')):
+            with self.subTest(key=key):
+                run(self.root, 'config', key, value)
+                with self.assertRaisesRegex(git.GitError, 'explicit remote and ref'):
+                    git.target(self.root, automatic=True)
+                run(self.root, 'config', '--unset', key)
+
+    def test_permission_denial_differs_from_an_occupied_index_lock(self):
+        message = b"fatal: Unable to create '/synthetic/.git/index.lock': "
+        hint = git._failure_hint(message + b'Operation not permitted')
+        self.assertIn('sandbox', hint)
+        self.assertNotIn('synthetic', hint)
+        self.assertIn('another Git operation', git._failure_hint(message + b'File exists'))
+
+    def test_publish_does_not_strand_another_commit_behind_unreviewed_history(self):
+        run(self.root, 'add', 'owned.txt')
+        run(self.root, 'commit', '-m', 'Prior native change')
+        previous = run(self.root, 'rev-parse', 'HEAD')
+        (self.root / 'owned.txt').write_text('second change\n')
+        self.approve()
+        with self.assertRaisesRegex(git.GitError, 'No new commit created'):
+            git.publish(self.store, 'change', 'Update the reviewed file')
+        self.assertEqual(previous, run(self.root, 'rev-parse', 'HEAD'))
+        self.assertEqual({}, self.store.get('change')['publication'])
+        self.assertFalse(git._journal_path(self.root, 'change').exists())
+
     def test_edit_after_review_and_staged_scope_are_rejected(self):
         self.approve()
         (self.root / 'owned.txt').write_text('changed after review\n')
@@ -271,6 +320,23 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(old, run(self.root, 'rev-parse', 'HEAD^'))
                 self.assertEqual('closed', self.store.get(task_id)['status'])
 
+    def test_publisher_finishing_during_the_remote_query_reuses_one_commit(self):
+        self.approve()
+        parent = run(self.root, 'rev-parse', 'HEAD')
+        query = git.remote_sha
+        completed = []
+
+        def publish_between_head_and_remote(root, frozen):
+            with patch.object(git, 'remote_sha', query):
+                completed.append(git.publish(self.store, 'change', 'Complete the reviewed change'))
+            return query(root, frozen)
+
+        with patch.object(git, 'remote_sha', side_effect=publish_between_head_and_remote):
+            sha = git.publish(self.store, 'change', 'Complete the reviewed change')
+        self.assertEqual([sha], completed)
+        self.assertEqual(parent, run(self.root, 'rev-parse', 'HEAD^'))
+        self.assertEqual(sha, run(self.root, 'ls-remote', 'origin', 'refs/heads/main').split()[0])
+
     def test_publication_retry_leaves_later_work_in_its_own_task(self):
         self.approve()
         sha = git.commit(self.store, 'change', 'Publish the first reviewed change')
@@ -454,6 +520,61 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(git.private_path('system/SYNC/state.json',
                                          {'private_prefixes': ['System/Sync']}))
 
+    def test_linked_worktree_keeps_the_primary_owners_private_patterns(self):
+        linked = self.base / 'linked'
+        run(self.root, 'worktree', 'add', '-b', 'topic', str(linked))
+        path = 'notes/Private/Topics/example.md'
+        owner = {'root': str(self.root.resolve()), 'private_patterns': ['notes/Private/**']}
+        with (patch('constellation.projects.load_projects', return_value=[owner]),
+              self.assertRaisesRegex(git.GitError, 'project_pattern')):
+            self.store.begin('linked', linked, 'Try a disallowed file', {path: 'author'},
+                             coordinator='coordinator', policy={'source_paths': [path]})
+        self.assertNotIn('linked', {task['id'] for task in self.store.list_tasks()})
+
+    def test_exact_reviewed_source_can_use_a_private_directory_name(self):
+        path = 'src/private/api.py'
+        source = self.root / path
+        source.parent.mkdir(parents=True)
+        source.write_text('VERSION = 1\n')
+        policy = {'source_paths': [path]}
+        args = ('source', self.root, 'Publish one source file', {path: 'author'})
+        with self.assertRaisesRegex(git.GitError, 'ambiguous_name'):
+            self.store.begin(*args, coordinator='coordinator')
+        self.store.begin(*args, coordinator='coordinator', policy=policy)
+        self.approve('source')
+        (source.parent / 'AGENTS.md').write_text('Additional requirements\n')
+        self.assertFalse(self.store.status('source')['gate']['ready'])
+        self.approve('source')
+        sha = git.publish(self.store, 'source', 'Expose the source version')
+        self.assertEqual(sha, run(self.root, 'ls-remote', 'origin', 'refs/heads/main').split()[0])
+        self.assertEqual(path, run(self.root, 'diff-tree', '--no-commit-id', '--name-only', '-r', sha))
+        self.assertTrue(git.private_path('src/private/other.py', policy))
+        self.assertTrue(git.private_path(path, {**policy, 'private_patterns': ['src/private/**']}))
+        for protected in ('Private/.env.local', '.codex/sessions/item.md', 'Private/credentials.json',
+                          'Private/rollout-abc.jsonl', 'Private/daemon_logs/previous.log'):
+            with self.subTest(path=protected):
+                self.assertTrue(git.private_path(protected, {'source_paths': [protected]}))
+
+    def test_source_exception_cannot_adopt_nonexistent_staging_to_bypass_ignore(self):
+        path = 'src/private/module.py'
+        file = self.root / path
+        file.parent.mkdir(parents=True)
+        file.write_text('VALUE = 2\n')
+        (self.root / '.git/info/exclude').write_text('/src/private/\n')
+        policy = {'source_paths': [path], 'adopt_staged_paths': [path]}
+        destination = git.target(self.root)
+        with self.assertRaisesRegex(git.GitError, 'Git add failed'):
+            git.candidate(self.root, [path], destination, policy)
+        self.assertEqual('', run(self.root, 'ls-files', '--', path))
+        run(self.root, 'add', '--intent-to-add', '--force', '--', path)
+        with self.assertRaisesRegex(git.GitError, 'Git add failed'):
+            git.candidate(self.root, [path], destination, policy)
+        run(self.root, 'add', '--force', '--', path)
+        before = run(self.root, 'ls-files', '--stage', '--', path)
+        reviewed = git.candidate(self.root, [path], destination, policy)
+        self.assertEqual('VALUE = 2', run(self.root, 'show', f"{reviewed['tree']}:{path}"))
+        self.assertEqual(before, run(self.root, 'ls-files', '--stage', '--', path))
+
     def test_private_runtime_files_in_outgoing_history_are_blocked(self):
         old = run(self.root, 'rev-parse', 'HEAD')
         paths = ['02_Tasks_and_Execution/Ledger/.sync_state/codex_conversations.json',
@@ -512,8 +633,9 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual('verified_local_changes', pending['publication']['status'])
         journal = git._journal_path(self.root, 'change')
         self.assertEqual('verified', json.loads(journal.read_text())['phase'])
-        self.assertEqual('block', stop({'cwd': str(self.root), 'session_id': 'coordinator',
-                                       'agent_id': 'author'}, self.store)['decision'])
+        reminder = stop({'cwd': str(self.root), 'session_id': 'coordinator', 'agent_id': 'author'}, self.store)
+        self.assertNotIn('decision', reminder)
+        self.assertIn('change', reminder['systemMessage'])
         with self.assertRaisesRegex(git.GitError, 'local changes remain'):
             git.recover(self.store, 'change')
         self.assertEqual('work added after the first commit\n', (self.root / 'owned.txt').read_text())
