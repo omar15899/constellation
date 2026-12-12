@@ -131,7 +131,7 @@ native `agentId` and the parent's `sessionId`.
 | `sessionStart` | Give the coordinator the review workflow on start or resume. Include associated pending task IDs when available. |
 | `subagentStart` | Supply the worker with the shared engineering guidance. |
 | `preToolUse` | Apply the common shell checks. Copilot manages file edit permissions. |
-| `agentStop` | Remind the coordinator about pending work once; keep the ledger open until properly closed. |
+| `agentStop` | Report associated open shared tasks on standard error without requesting a continuation. |
 | `subagentStop` | Preserve the worker's response and prepend pending-review status for the coordinator. |
 
 These commands use the common Python entry point and never launch models, run

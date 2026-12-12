@@ -4,6 +4,10 @@ One source for Omar's eight agents, skills and change contracts. Codex, Claude
 and GitHub Copilot select tools and run native subagents; Constellation records
 ownership, evidence, review and publication. Consultations need no task record.
 
+For the recommended local setup, start with [Codex for one user](#codex-for-one-user).
+The [architecture study in Spanish](docs/arquitectura.md) covers the Git failures,
+the privacy boundary, the alternatives and a measured history check.
+
 ```text
 Constellation/
 ├── constellation.py       # common command entry
@@ -11,6 +15,7 @@ Constellation/
 ├── agents/                # eight canonical English definitions
 ├── skills/                # methods and resources grouped by owner
 ├── profiles/              # project constraints and native client guides
+├── docs/                  # design decisions and reproducible evidence
 ├── instructions/          # shared working contract
 ├── resources/automations/ # integration code, separate from skill discovery
 ├── git-hooks/             # compatibility hooks for earlier installations
@@ -66,9 +71,39 @@ the absolute path of its `git.exe`.
 | GitHub Copilot CLI | `--client copilot` | Windows, macOS, Linux |
 | GitHub Copilot in Microsoft Visual Studio | `--client visual-studio` | Windows |
 
-Use a native client version that supports the capabilities you need. From this
-checkout, preview the CLI client configuration and apply it after inspecting
-the proposed writes and conflicts.
+### Codex for one user
+
+For local coordination across independent repositories, inspect this preview
+and apply it from the same stable checkout.
+
+```sh
+python3 -I -B constellation.py install --client codex --user-only
+python3 -I -B constellation.py install --client codex --user-only --apply
+```
+
+This scope keeps the user's `AGENTS.md`, existing settings, other clients,
+project skills and Git hooks in place. It registers the eight roles, exposes
+the five general skills and configures three advisory hooks. It leaves native
+tool permissions alone. Existing conflicting definitions need review.
+
+| Local Codex event | Action |
+| --- | --- |
+| `UserPromptSubmit` | Supply the coordinator with the authorized Git workflow and criteria for assigning independent work. |
+| `PostToolUse` matching `^apply_patch$` | Request review at the next integrated milestone. Group successive edits of the same candidate. |
+| `Stop` | Report associated open shared tasks or an unavailable status without requesting another turn. |
+
+Review those commands in `/hooks` or **Settings > Hooks**. Codex manages
+[trust for each hook definition](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks).
+Keep the referenced checkout under your control and review updates to its code.
+In a fresh local session, verify discovery on macOS or Linux with
+`python3 -I -B tests/probe_native.py --user-only --require-trust --cwd "$HOME"`.
+Use additional `--cwd` arguments to check other roots. This probe reports
+available roles, skills and hook admission. Actual delegation happens during work.
+
+### Full client and project installation
+
+For the broader setup, preview the CLI client configuration and inspect the
+proposed writes and conflicts before applying it.
 
 ```sh
 python3 constellation.py install
@@ -149,7 +184,7 @@ The documentation snapshot tool currently requires macOS or Linux.
 
 ## Engineering and parallel review
 
-For a substantive change, ask for the outcome in ordinary language. The
+For a substantive change, including a behavior fix in one file, ask for the outcome in ordinary language. The
 coordinator should commission an independent review in the same conversation,
 resolve material findings and return the checked result. An explicit request
 to work alone takes precedence. A simple lookup or spelling correction can
@@ -197,10 +232,9 @@ publication workflow, its approval remains pending.
    each issue, request a location, a concrete scenario and the observed or
    reasoned consequence. The coordinator awaits every commissioned review. On
    a follow-up, reuse a pending assignment or completed review when both its
-   scope and version still match. In a tracked task with automatic publication,
-   the first eligible approval can
-   publish, so collect the reports and resolve outstanding findings before
-   submitting an approving verdict.
+   scope and version still match. For tracked work, declare all required
+   native IDs in `required_reviewers` at task creation. Automatic publication
+   can start with a single eligible approval if this list is omitted.
 5. **Verify a correction.** The author corrects the implementation or explains
    why a finding does not apply. An `ecosystem_verifier` distinct from both the
    author and the finder examines that claim. After any edit, repeat the
@@ -264,6 +298,33 @@ file locally, run `codex execpolicy check --rules PATH -- git push origin main`.
 Supply each applicable file with its own `--rules` option. Codex loads rule
 changes on restart. [Codex rules](https://developers.openai.com/codex/rules)
 
+### Diagnose a blocked file or push
+
+```sh
+python3 constellation.py doctor /absolute/path/to/repository src/private/api.py
+```
+
+The local report distinguishes a tracked file, an ignore match, a file actually
+ignored by Git and a tracked-publication restriction. It identifies the index
+lock and conventional Git hook files. Run it in the affected session.
+`write_access_hint` compares this process's access to the worktree, the Git
+directory and the common Git directory without writing to them. Codex
+[can allow file edits while protecting Git metadata](https://learn.chatgpt.com/docs/agent-approvals-security#protected-paths-in-writable-roots).
+An access hint is preliminary. Ahead and behind counts use only the
+local tracking ref. No fetch, task creation or remote permission check occurs.
+`guard-status` concerns the legacy Git integration only. A private GitHub
+repository, a folder named `private` and personal runtime data have different
+meanings. Keep private data local unless the exact data and destination are
+authorized.
+
+On the canonical POSIX installation, `bind-vault /absolute/registered/root`
+previews a private capture binding after a device number changes. First verify
+the owner and Git directory. Repeat with `--apply` to create the private
+user receipt once. Both original inode numbers, the canonical paths, ownership
+and the current filesystem shared with the receipt must all match. The
+registration, vault and Git metadata stay unchanged. A replaced directory or
+inconsistent receipt requires inspection. Ordinary Git works independently.
+
 ### Starting a repository change from a prompt
 
 In local Codex sessions, `UserPromptSubmit` gives the agent the Git workflow
@@ -277,8 +338,13 @@ checkout with Python 3.11 or later:
 python3 constellation.py pull /absolute/path/to/the/repository
 ```
 
-The command uses the checked-out branch's configured upstream and can advance
-it by fast-forward. Its JSON result reports whether it updated the checkout,
+The command uses the checked-out branch's configured GitHub upstream.
+An explicitly registered native owner may also use a canonical absolute path
+to a local bare repository. It fast-forwards a clean primary checkout only.
+It checks work and reservations again after fetching, leaves diverged branches
+alone and consults private reservations only for a relevant change. A fetch
+can still refresh the upstream tracking ref when integration is skipped.
+Its JSON result reports whether it updated the checkout,
 found it current or ahead, or skipped it and why. If local edits prevent an
 update, retain them and continue work compatible with the current checkout.
 Consultations and offline requests need no synchronization.
@@ -359,17 +425,30 @@ and close it with `finish` after checks and independent review. The default
 publication mode freezes the Git destination. Record the authorized scope and
 established destination when opening a task for publication.
 
-For automatic publication, include `mode: "publish"` and a
-`publication_message` in the authorized task contract. Once all required checks
-are current, recording independent approval with `review` creates the commit,
-pushes to the declared destination, and verifies its remote SHA. Reviewers can
-record a rejection or approve while checks are still pending. The automatic
-publication runs on an approval of the current candidate when the gate is ready.
+For automatic publication, include explicit `mode: "publish"`, a
+`publication_message` and an authorized destination. The default automatic
+destination is an unambiguous same-name upstream. Set both `remote` and
+`ref` (for example `refs/heads/topic`) for other push arrangements.
+Manual tasks follow the configured upstream and retain the `origin` fallback
+for branches without one.
+
+To require two or more reviews, supply a nonempty `required_reviewers` array
+of distinct native IDs at creation. Use the names returned by the native
+delegation tool. The coordinator can reserve a reviewer for later inspection
+of the integrated candidate. All named reviewers must approve that version.
+Without the list, one eligible approval suffices. A current rejection prevents
+publication. The latest verdict per reviewer applies. Inspect
+`gate.missing_reviewers` in `status` for a named panel. For automatic
+publication, every `review` must explicitly specify `verdict` as `approve` or
+`reject`. The approval that satisfies the checks and reviews starts commit,
+push and verification of the exact remote SHA.
 
 Use `publish TASK MESSAGE` for one-step publication after review when a contract
 has no publication message. Use `publish TASK` to resume with the stored message
 or retry an already created commit. `commit` and `push` remain available as
-individual commands. A remote failure leaves the review and any local commit
+individual commands. Before creating a new commit, `publish` consults the
+destination and rejects earlier outgoing commits that lack review for it.
+An explicit `commit` remains available offline. A remote failure leaves the review and any local commit
 available for retry. Complete a pending publication before another task moves
 its local branch or the exact same remote ref.
 
@@ -389,8 +468,9 @@ native tool, not an inherited environment ID. Private records live under
 `%LOCALAPPDATA%\Constellation` on Windows. They contain neither conversations nor
 tool output.
 
-Shared client hooks leave file edits to the client and inspect recognized
-shell commands. Stop hooks report pending work. For tracked publication,
+The full client integrations can inspect recognized shell commands. The
+Codex user-only profile omits the pre-tool check. Stop hooks report shared
+pending work without blocking or consulting the private ledger. For tracked publication,
 Constellation checks the candidate tree, outgoing commits and exact destination,
 preserves foreign staged work and confirms the remote SHA. Recorded identities
 let it check that the reviewer and author are distinct.
@@ -407,7 +487,7 @@ receipts, hashes and indexes; this automation does not authorize a push.
 ### Publish existing work and remove private tracking
 
 Existing staging remains outside a task by default. When the user authorizes
-publishing that work, the contract's `policy` can declare three exact path lists:
+publishing that work, the contract's `policy` can declare four exact path lists.
 
 - `adopt_staged_paths` includes owned staged paths. Publication uses the current
   worktree version; the reviewed fingerprint also binds the staged object IDs
@@ -420,6 +500,10 @@ publishing that work, the contract's `policy` can declare three exact path lists
 - `symlink_paths` permits owned leaf links. Review binds the link target text,
   without following it. Other paths cannot traverse a link; every removed
   descendant of a replacement directory must have explicit ownership.
+- `source_paths` identifies an exact reviewed source file such as
+  `src/private/api.py` when the only concern is an ambiguous `private` or
+  `sessions` component. It cannot authorize a symlink, a removal, credentials,
+  protected runtime files or an owner restriction. Git ignore rules still apply.
 
 These options require declared ownership and independent review. The same
 destination checks apply when these options are used. Source templates named
@@ -441,7 +525,12 @@ in the same task. If you restore those paths to the verified version, retry
 prior publication and local edits.
 
 Use `python3 constellation.py install --rollback RECEIPT` to reverse installation.
-Receipts stay outside Git; rollback rejects later edits. Historical retirement
+Receipts stay outside Git. Rollback rejects later edits, including native
+trust changes in `config.toml`. To deactivate the integration, disable only its
+three hooks in `/hooks`. If the receipt no longer matches, preserve the current
+configuration. Compare the recorded backup and installed entries and remove
+only the matching Constellation additions. Leave trust management to Codex.
+Keep the separate vault receipt while private capture uses it. Historical retirement
 has an exact manifest and private backup. Recover versioned content from Git and
 local state from that backup. Retain receipts and history while recovery may be
 needed.

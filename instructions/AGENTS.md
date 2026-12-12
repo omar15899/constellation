@@ -145,7 +145,9 @@ preserve unrelated changes and staging, and verify the published SHA at the
 intended ref. Respect project validators and remote branch permissions.
 
 To opt into tracked publication, open a `begin` contract with exact paths,
-native author IDs, an observable requirement and checks.
+native author IDs, an observable requirement and checks. If several reports
+are required, reserve the reviewers and declare their distinct native IDs
+in `required_reviewers` at creation. They examine the integrated version.
 
 Use the active client's native subagents for independent work; assign exclusive
 paths and record the IDs returned by its native tool. A child's environment can
@@ -164,9 +166,12 @@ Reviewers read the actual candidate and quote its current fingerprint; authors
 and the coordinator cannot approve their own work. A later edit invalidates
 checks and approval. Register failed reviews and resolve their evidence.
 For automatic publication of a tracked task, declare `mode: "publish"` and a natural
-`publication_message` in the task contract. The first eligible independent
-approval starts publication when the required checks are current. Collect all
-commissioned reports and resolve findings before submitting that approval. Use `publish`
+`publication_message` in the task contract. State the authorized remote and
+branch ref when the same-name upstream is ambiguous. Supply an explicit
+`verdict` with each review. Publication needs current checks, every named
+approval and no outstanding rejection. One eligible approval suffices when
+the list is omitted. Collect all commissioned reports and resolve findings
+before submitting the final approval. Use `publish`
 to resume the same task, or `commit`, `push`, and `recover` for separate steps
 through the common entry point. The gate binds the exact Git objects and frozen
 destination and preserves foreign staged paths. A tracked publication receipt

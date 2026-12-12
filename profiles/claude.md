@@ -57,7 +57,8 @@ the coordinator uses that result for the same candidate. The hook also fires
 on some turns initiated by Claude itself. [Claude Code hook reference](https://code.claude.com/docs/en/hooks#userpromptsubmit)
 
 `PreToolUse` checks known shell commands. Claude handles file and notebook
-edit permissions. `Stop` reports unfinished tasks with one bounded continuation.
+edit permissions. `Stop` reports associated unfinished shared tasks without
+requesting another turn or opening the private ledger.
 Git checks apply to the exact candidate and destination.
 For project command filters, native `matcher` selects the tool name; a handler's
 `if` selects its arguments, for example `matcher: "Bash"` with
