@@ -61,6 +61,125 @@ class CommandTests(unittest.TestCase):
             "assignments": {"note.txt": "author-native-id"},
             "coordinator": "coordinator-native-id", "session_id": "fresh-session", **options})
 
+    def test_doctor_separates_git_ignore_from_tracked_policy_without_creating_state(self):
+        (self.root / ".git/info/exclude").write_text("note.txt\ncache/\n")
+        before = (self.root / ".git/index").read_bytes()
+        report = self.command("doctor", str(self.root), "note.txt", "cache/item", "src/private/api.py")
+        self.assertEqual(report["upstream"]["state"], "local_snapshot")
+        self.assertFalse(report["index_locked"])
+        self.assertEqual(report["write_access_hint"], {"worktree": True, "git_dir": True, "common_git_dir": True})
+        self.assertEqual(report["hook_files"]["pre-push"], "legacy_constellation")
+        tracked, ignored, ambiguous = report["paths"]
+        self.assertTrue(tracked["matches_ignore_rule"])
+        self.assertFalse(tracked["ignored_by_git"])
+        self.assertTrue(ignored["ignored_by_git"])
+        self.assertIsNone(ignored["tracked_publication_restriction"])
+        self.assertFalse(ambiguous["ignored_by_git"])
+        self.assertEqual(ambiguous["tracked_publication_restriction"], "ambiguous_name")
+        self.assertEqual((self.root / ".git/index").read_bytes(), before)
+        self.assertFalse(self.state.exists())
+
+    def test_doctor_never_echoes_an_inline_upstream_url(self):
+        self.git("config", "branch.main.remote", "https://synthetic-user:secret@example.invalid/repo.git")
+        report = self.command("doctor", str(self.root))
+        self.assertEqual(report["upstream"], {"state": "ambiguous_or_local"})
+        self.assertNotIn("secret", json.dumps(report))
+
+    def test_doctor_uses_project_patterns_without_hashing_local_instructions(self):
+        from constellation.diagnostics import diagnose
+
+        (self.root / "AGENTS.md").write_text("Synthetic local instructions.\n")
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("Unexpected file content access")):
+            report = diagnose(self.root, ["AGENTS.md"])
+        self.assertFalse(report["paths"][0]["tracked"])
+
+    @unittest.skipUnless(os.name == "posix", "Private capture is POSIX-only")
+    def test_relocated_profile_protects_both_the_original_vault_and_its_worktrees(self):
+        run, root, private, general = self.engie_fixture()
+        name = f"{private}/Topics/example.md"
+        (root / name).parent.mkdir(parents=True)
+        (root / name).write_text("Synthetic tracked fixture.\n")
+        self.git("add", "--force", "--", name)
+        self.git("commit", "-m", "Preserve synthetic tracked fixture")
+        linked = self.base / "linked"
+        relocated = self.base / "relocated"
+        self.git("worktree", "add", "-b", "sibling", str(linked))
+        self.git("clone", "--quiet", str(root), str(relocated))
+        profile = self.base / "source/profiles/projects.json"
+        data = json.loads(profile.read_text())
+        data["projects"][0]["private_patterns"] = [f"{private}/**"]
+        profile.write_text(json.dumps(data))
+        general.mkdir(mode=0o700)
+        (general / "projects.json").write_text(json.dumps({"projects": {"omaros": str(relocated)}}))
+        for owner in (root, linked, relocated):
+            with self.subTest(owner=owner):
+                result = run("doctor", str(owner), name)["paths"][0]
+                self.assertTrue(result["tracked"])
+                self.assertEqual(result["tracked_publication_restriction"], "project_pattern")
+                refusal = run("begin", "protected", code=2, payload={
+                    "root": str(owner), "requirement": "Protect both copies", "mode": "publish",
+                    "assignments": {name: "author"}, "coordinator": "coordinator",
+                    "policy": {"source_paths": [name]}})
+                self.assertIn("project_pattern", refusal)
+
+    def test_native_owner_without_an_id_can_still_fast_forward(self):
+        run, root, _, _ = self.engie_fixture()
+        profile = self.base / "source/profiles/projects.json"
+        profile.write_text(json.dumps({"projects": [{"root": str(root), "management": "native"}]}))
+        self.git("remote", "set-url", "origin", str(self.remote.resolve()))
+        original = self.git("rev-parse", "HEAD")
+        self.git("commit", "--allow-empty", "-m", "Advance local fixture")
+        newer = self.git("rev-parse", "HEAD")
+        self.git("push", "origin", "main")
+        self.git("switch", "-c", "consumer", original)
+        self.git("branch", "--set-upstream-to", "origin/main")
+        self.git("config", "--add", "branch.consumer.merge", "refs/heads/another")
+        self.assertEqual(run("pull", str(root))["status"], "skipped")
+        self.assertEqual(self.git("rev-parse", "HEAD"), original)
+        self.git("config", "--unset", "branch.consumer.merge", "refs/heads/another")
+        self.assertEqual(run("pull", str(root))["after"], newer)
+
+    @unittest.skipUnless(os.name == "posix", "Private capture is POSIX-only")
+    def test_stale_vault_binding_cannot_interrupt_an_unrelated_fast_forward_or_session(self):
+        run, root, private, shared = self.engie_fixture()
+        profile = self.base / "source/profiles/projects.json"
+        data = json.loads(profile.read_text())
+        for pair in data["projects"][0]["filesystem_identity"].values():
+            pair[0] += 1
+        profile.write_text(json.dumps(data))
+        (root / private / ".learning/task-ledger/tasks").mkdir(parents=True)
+        self.git("remote", "set-url", "origin", str(self.remote.resolve()))
+        self.assertEqual(run("pull", str(root))["status"], "up_to_date")
+        self.assertFalse(shared.exists())
+        self.assertEqual(run("hook", "stop", payload={"session_id": "elsewhere", "cwd": str(self.base)}), {})
+        self.assertIn("identity changed", run("--engie-learning", "status", "task", code=2))
+
+        other = self.base / "other"
+        self.git("clone", "-q", "-b", "main", str(self.remote), str(other))
+
+        def publish(name):
+            (other / name).parent.mkdir(exist_ok=True, parents=True)
+            (other / name).write_text("incoming\n")
+            self.git("-C", str(other), "add", "--", name)
+            self.git("-C", str(other), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                     "commit", "-m", "Change an ordinary file")
+            self.git("-C", str(other), "push", "origin", "main")
+
+        publish("note.txt")
+        result = run("pull", str(root))
+        self.assertEqual(result["status"], "updated", result)
+        self.assertEqual(self.git("rev-parse", "HEAD"), result["after"])
+        self.assertEqual((root / "note.txt").read_text(), "incoming\n")
+        publish(f"{private}/.learning/.gitignore")
+        self.assertIn("ignore rules", run("pull", str(root))["reason"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), result["after"])
+        publish(f"{private}/.learning/task-ledger/entry.json")
+        self.assertIn("paths affecting the private ledger", run("pull", str(root))["reason"])
+        (root / "note.txt").write_text("local\n")
+        self.assertIn("local changes", run("pull", str(root))["reason"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), result["after"])
+        self.assertEqual((root / "note.txt").read_text(), "local\n")
+
     @unittest.skipUnless(os.name == "posix", "Local note creation uses the POSIX ledger lock")
     def test_save_note_creates_only_unowned_notes_with_read_only_registry(self):
         self.env["CONSTELLATION_PROJECTS_FILE"] = str(self.base / "projects.json")
@@ -140,10 +259,11 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.command("push", "change"), sha)
         self.assertEqual(self.git("ls-remote", "origin", "refs/heads/main").split()[0], sha)
         self.assertEqual(self.command("status", "change")["publication"]["status"], "verified")
-        rejected = subprocess.run(["git", "-C", str(self.root), "commit", "-m", "Unreviewed"],
-                                  env=self.env, capture_output=True, text=True, timeout=30)
-        self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn("constellation commit", rejected.stderr)
+        # The old hook path must not make native Git depend on another task.
+        self.git("commit", "-m", "Record the separate native update")
+        self.git("push", "origin", "main")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.git("ls-remote", "origin", "refs/heads/main").split()[0])
+        self.assertEqual(self.command("status", "change")["publication"]["commit"], sha)
         self.command("git-hook", "pre-push", "origin", code=2)
 
     def test_final_opted_review_publishes_exact_sha_through_native_hooks(self):
@@ -152,7 +272,7 @@ class CommandTests(unittest.TestCase):
             source_alias.symlink_to(SOURCE, target_is_directory=True)
             self.git("config", "core.hooksPath", str(source_alias / "git-hooks"))
         message = "Update the reviewed note"
-        self.begin(publication_message=message)
+        self.begin(publication_message=message, required_reviewers=["reviewer-native-id", "second-independent-reviewer"])
         initial = self.git("rev-parse", "HEAD")
         (self.root / "note.txt").write_text("changed\n")
         (self.root / "foreign.txt").write_text("foreign staged\n")
@@ -168,6 +288,15 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("publication", review())
         self.command("check", "change", "default", "--", sys.executable, "-c",
                      "from pathlib import Path; assert Path('note.txt').read_text() == 'changed\\n'")
+        status = self.command("status", "change")
+        self.command("review", "change", code=2, payload={
+            "reviewer": "reviewer-native-id", "evidence": "Checked but did not supply a verdict",
+            "expected_fingerprint": status["gate"]["fingerprint"]})
+        self.assertNotIn("publication", review())
+        self.assertEqual(self.command("status", "change")["gate"]["missing_reviewers"],
+                         ["second-independent-reviewer"])
+        self.assertNotIn("publication", review(reviewer="another-reviewer"))
+        self.assertEqual(initial, self.git("rev-parse", "HEAD"))
         self.assertNotIn("publication", review(verdict="reject"))
         self.assertNotIn("publication", review(reviewer="second-independent-reviewer"))
         self.assertEqual(initial, self.git("rev-parse", "HEAD"))
@@ -269,14 +398,13 @@ runpy.run_path(str(source), run_name='__main__')
         event = {"session_id": owner, "agent_id": author, "cwd": str(root),
                  "tool_name": "Write", "tool_input": {"file_path": topic}}
         self.assertEqual(run("hook", "pre-tool", payload=event), {})
-        denied = run("hook", "pre-tool", payload={**event, "agent_id": "someone-else"})
-        self.assertEqual(denied["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(run("hook", "pre-tool", payload={**event, "agent_id": "someone-else"}), {})
         copilot = {"sessionId": owner, "agentId": author, "cwd": str(root),
                    "toolName": "create", "toolArgs": {"path": daily}}
         self.assertEqual(run("hook", "--client", "copilot", "preToolUse", payload=copilot), {})
-        self.assertIn(task, run("hook", "--client", "copilot", "sessionStart",
-                                payload=copilot)["additionalContext"])
-        self.assertIn(task, run("hook", "stop", payload=event)["reason"])
+        self.assertNotIn(task, run("hook", "--client", "copilot", "sessionStart",
+                                   payload=copilot)["additionalContext"])
+        self.assertEqual(run("hook", "stop", payload=event), {})
 
         for name in (topic, daily):
             path = root / name
@@ -397,7 +525,7 @@ runpy.run_path(str(source), run_name='__main__')
         self.assertFalse((learning / "task-ledger").exists())
 
     @unittest.skipUnless(os.name == "posix", "Private capture is POSIX-only")
-    def test_engie_learning_native_edits_recheck_note_protection(self):
+    def test_private_checks_revalidate_exclusions_and_links_independently_of_native_edits(self):
         run, root, private, _ = self.engie_fixture()
         topic = f"{private}/Topics/onboarding.md"
         owner, author = "fixture-owner-session", "fixture-native-author"
@@ -409,19 +537,21 @@ runpy.run_path(str(source), run_name='__main__')
         self.assertEqual(run("hook", "pre-tool", payload=event), {})
         exclusions = root / ".git/info/exclude"
         exclusions.write_text(f"/{private}/.learning/\n")
-        denied = run("hook", "pre-tool", payload=event)
-        self.assertEqual(denied["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(run("hook", "pre-tool", payload=event), {})
         copilot = {"sessionId": owner, "agentId": author, "cwd": str(root),
                    "toolName": "create", "toolArgs": {"path": topic}}
-        denied = run("hook", "--client", "copilot", "preToolUse", payload=copilot)
-        self.assertEqual(denied["permissionDecision"], "deny")
+        self.assertEqual(run("hook", "--client", "copilot", "preToolUse", payload=copilot), {})
+        gate = run("--engie-learning", "status", "protected-note")["gate"]
+        self.assertFalse(gate["ready"])
+        self.assertIn("ignored by Git", gate["reason"])
 
         exclusions.write_text(f"/{private}/\n")
         path = root / topic
         path.parent.mkdir()
         os.link(root / "note.txt", path)
-        denied = run("hook", "pre-tool", payload=event)
-        self.assertEqual(denied["hookSpecificOutput"]["permissionDecision"], "deny")
+        gate = run("--engie-learning", "status", "protected-note")["gate"]
+        self.assertFalse(gate["ready"])
+        self.assertIn("singly linked", gate["reason"])
 
     def test_guard_status_requires_executable_native_hooks(self):
         source = (self.base / "source").resolve()

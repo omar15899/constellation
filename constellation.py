@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from typing import Any
 
 SOURCE = Path(__file__).resolve().parent
 # The notes monitor invokes its entry with Python isolated mode. Resolve only
@@ -90,6 +91,12 @@ def main() -> int:
     commands = parser.add_subparsers(dest='command', required=True)
     guard = commands.add_parser('guard-status')
     guard.add_argument('--root', required=True, type=Path)
+    doctor = commands.add_parser('doctor', help='Explain Git and tracked publication locally without writing or fetching')
+    doctor.add_argument('root', type=Path)
+    doctor.add_argument('paths', nargs='*', help='Optional exact owner-relative file names, never file contents')
+    binding = commands.add_parser('bind-vault', help='Preview the private Git owner binding on this machine')
+    binding.add_argument('root', type=Path)
+    binding.add_argument('--apply', action='store_true', help='Create the private binding after verifying both owners')
     pull = commands.add_parser('pull', help='Fast-forward the exact Git owner from its upstream when safe')
     pull.add_argument('root', type=Path)
     begin = commands.add_parser('begin', help='Read the change contract as JSON from stdin')
@@ -109,17 +116,20 @@ def main() -> int:
     publish.add_argument('task')
     publish.add_argument('message', nargs='?')
     check = commands.add_parser('check')
-    check.add_argument('task'); check.add_argument('check_id')
+    check.add_argument('task')
+    check.add_argument('check_id')
     check.add_argument('argv', nargs=argparse.REMAINDER)
     hook = commands.add_parser('hook')
     hook.add_argument('--client', choices=('shared', 'copilot'), default='shared')
-    hook.add_argument('event', choices=('pre-tool', 'stop', 'prompt-submit', 'review-prompt', 'sessionStart',
+    hook.add_argument('event', choices=('pre-tool', 'stop', 'prompt-submit', 'post-edit', 'review-prompt', 'sessionStart',
                                       'subagentStart', 'preToolUse', 'agentStop', 'subagentStop'))
     git_hook = commands.add_parser('git-hook')
     git_hook.add_argument('event', choices=('pre-commit', 'pre-push'))
     git_hook.add_argument('arguments', nargs='*')
     run = commands.add_parser('skill-run')
-    run.add_argument('group'); run.add_argument('skill'); run.add_argument('script')
+    run.add_argument('group')
+    run.add_argument('skill')
+    run.add_argument('script')
     run.add_argument('arguments', nargs=argparse.REMAINDER)
     install = commands.add_parser('install')
     install.add_argument('arguments', nargs=argparse.REMAINDER)
@@ -135,6 +145,18 @@ def main() -> int:
         state_dir = Path(args.state_dir).expanduser()
         state_dir = validate_windows_lookup(state_dir) if IS_WINDOWS else state_dir.resolve()
         os.environ['CONSTELLATION_STATE_DIR'] = str(state_dir)
+    if args.command == 'doctor':
+        from constellation.diagnostics import diagnose
+
+        print(json.dumps(diagnose(args.root, args.paths), ensure_ascii=False, indent=2))
+        return 0
+    if args.command == 'bind-vault':
+        from resources.vault import bind_vault
+
+        if args.state_dir:
+            parser.error('bind-vault only uses the private state of the signed-in operating system user')
+        print(json.dumps(bind_vault(args.root, apply=args.apply), ensure_ascii=False, indent=2))
+        return 0
     if args.command == 'guard-status':
         from constellation.platform_support import IS_WINDOWS, git_executable, is_reparse, validate_windows_lookup
         from constellation.projects import load_projects
@@ -201,6 +223,7 @@ def main() -> int:
                 parser.error('pre-push requires remote name and URL')
             return git.native_hook(root, args.event, args.arguments, sys.stdin.buffer.read())
         return git.native_hook(root, args.event, args.arguments, None)
+    result: dict[str, Any] | str
     if args.command == 'save-note':
         from constellation.local_notes import save_note
 
@@ -210,7 +233,8 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     store = (EngieLearningStore() if args.engie_learning else
-             Store(args.state_dir, read_only=args.command == 'deliver-local'))
+             Store(args.state_dir, read_only=args.command in {'deliver-local', 'pull'}))
+    exit_code = 0
     if args.command == 'deliver-local':
         from constellation.local_delivery import deliver_local
 
@@ -218,11 +242,21 @@ def main() -> int:
     elif args.command == 'pull':
         result = git.pull(store, args.root)
     elif args.command == 'begin':
-        result = store.begin(args.task, **json.load(sys.stdin))
+        contract = json.load(sys.stdin)
+        if not isinstance(contract, dict):
+            parser.error('begin requires a JSON object')
+        if contract.get('publication_message') is not None and 'mode' not in contract:
+            parser.error('Automatic publication requires explicit mode "publish"')
+        result = store.begin(args.task, **contract)
     elif args.command == 'checkpoint':
         result = store.checkpoint(args.task, **json.load(sys.stdin))
     elif args.command == 'review':
-        result = store.review(args.task, **json.load(sys.stdin))
+        report = json.load(sys.stdin)
+        if not isinstance(report, dict):
+            parser.error('review requires a JSON object')
+        if 'verdict' not in report and store.get(args.task).get('publication_message') is not None:
+            parser.error('Automatic publication requires an explicit review verdict')
+        result = store.review(args.task, **report)
         if not args.engie_learning and result['verdict'] == 'approve':
             task = store.get(args.task)
             if task.get('publication_message') is not None and task['status'] == 'open':
@@ -247,6 +281,8 @@ def main() -> int:
     elif args.command == 'check':
         argv = args.argv[1:] if args.argv[:1] == ['--'] else args.argv
         result = store.check(args.task, args.check_id, argv)
+        if result.get('status') != 'passed':
+            exit_code = 2
     elif args.command == 'commit':
         result = git.commit(store, args.task, args.message)
     elif args.command == 'push':
@@ -258,7 +294,7 @@ def main() -> int:
     else:
         parser.error('Unsupported command')
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 2 if args.command == 'check' and result.get('status') != 'passed' else 0
+    return exit_code
 
 
 if __name__ == '__main__':

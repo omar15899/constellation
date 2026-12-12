@@ -1,43 +1,47 @@
-"""Native hook behavior using real Git owners and a small task-store boundary."""
+"""Native coordination hooks isolated from personal clients and Git state."""
 
 from __future__ import annotations
 
-from pathlib import Path
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from constellation.hooks import patch_paths, pre_tool, stop, HookError
-from constellation.state import Store
+from constellation import copilot_hooks, hooks
+from constellation.state import EngieLearningStore, Store
 from probe_claude import native_names
-
-
-class Tasks:
-    def __init__(self, tasks):
-        self.tasks = tasks
-
-    def list_tasks(self):
-        return self.tasks
 
 
 class HooksTest(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name).resolve()
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        self.task = {"id": "note", "root": str(self.root), "session_id": "session",
-                     "coordinator": "session", "assignments": {"note.md": "writer", "renamed.md": "writer"}}
-        self.store = Tasks([self.task])
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name).resolve()
+        self.state = self.home / "state"
+        self.enterContext(patch.dict(os.environ, {
+            "HOME": str(self.home), "CONSTELLATION_STATE_DIR": str(self.state),
+        }))
 
-    def payload(self, patch, **changes):
-        result = {"session_id": "session", "agent_id": "writer", "cwd": str(self.root),
-                  "tool_name": "functions.apply_patch", "tool_input": {"command": patch}}
-        result.update(changes)
-        return result
+    def event(self, action, **fields):
+        output = StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(hooks.main(action, StringIO(json.dumps(fields))), 0)
+        return json.loads(output.getvalue())
+
+    def save_task(self, name="note", **fields):
+        store = Store()
+        task = {"schema": 1, "id": name, "root": str(self.home), "status": "open",
+                "session_id": "parent", "coordinator": "coordinator",
+                "assignments": {"note.md": "writer"}, **fields}
+        with store._lock():
+            store.save_locked(task)
+        return store
 
     def test_native_probe_requires_exact_skill_names_and_known_metadata(self):
         observed = native_names(["brainteasers-quant-notes", "coding"])
@@ -47,193 +51,128 @@ class HooksTest(unittest.TestCase):
             with self.subTest(malformed=malformed), self.assertRaises(RuntimeError):
                 native_names(malformed)
 
-    def test_declared_edit_and_both_rename_paths_are_allowed(self):
-        patch = "*** Begin Patch\n*** Update File: note.md\n*** Move to: renamed.md\n@@\n-a\n+b\n*** End Patch"
-        self.assertEqual(pre_tool(self.payload(patch), self.store), {})
-        del self.task["assignments"]["renamed.md"]
-        self.assertEqual(pre_tool(self.payload(patch), self.store)["hookSpecificOutput"]["permissionDecision"], "deny")
+    def test_patch_parser_preserves_both_endpoints_and_rejects_orphan_moves(self):
+        text = "*** Begin Patch\n*** Update File: note.md\n*** Move to: new.md\n@@\n-a\n+b\n*** End Patch"
+        self.assertEqual(hooks.patch_paths(text), ["note.md", "new.md"])
+        with self.assertRaises(hooks.HookError):
+            hooks.patch_paths("*** Begin Patch\n*** Move to: note.md\n*** End Patch")
 
-    def test_query_needs_no_task_but_edit_does(self):
-        self.assertEqual(pre_tool({"tool_name": "read_file"}, Tasks([])), {})
-        patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-        self.assertIn("hookSpecificOutput", pre_tool(self.payload(patch), Tasks([])))
+    def test_native_edits_never_require_registration_or_a_readable_ledger(self):
+        with patch.object(hooks, "Store", side_effect=AssertionError("Unexpected ledger access")):
+            for tool in ("read_file", "functions.apply_patch", "NotebookEdit", "Write"):
+                with self.subTest(tool=tool):
+                    self.assertEqual(self.event("pre-tool", tool_name=tool, agent_id="other",
+                                                tool_input={"command": "synthetic edit"}), {})
+            self.assertEqual(copilot_hooks.pre_tool({"toolName": "create"}), {})
 
-    def test_claude_notebook_edit_requires_its_actual_declared_target(self):
-        self.task["assignments"]["analysis.ipynb"] = "writer"
-        payload = self.payload("", tool_name="NotebookEdit",
-            tool_input={"notebook_path": str(self.root / "analysis.ipynb"),
-                        "new_source": "print('synthetic example')", "cell_number": 0})
-        self.assertEqual(pre_tool(payload, self.store), {})
-        for changes in ({"agent_id": "other"},
-                        {"tool_input": {"notebook_path": str(self.root / "foreign.ipynb")}}):
-            with self.subTest(changes=changes):
-                response = pre_tool({**payload, **changes}, self.store)
-                self.assertEqual(response["hookSpecificOutput"]["permissionDecision"], "deny")
-        # A misleading file_path cannot substitute for NotebookEdit's target.
-        for inputs in ({}, {"notebook_path": None}, {"notebook_path": 4},
-                       {"file_path": "analysis.ipynb"},
-                       {"notebook_path": "", "file_path": "analysis.ipynb"}):
-            with self.subTest(inputs=inputs):
-                response = pre_tool({**payload, "tool_input": inputs}, self.store)
-                self.assertEqual(response["hookSpecificOutput"]["permissionDecision"], "deny")
+    def test_prompt_and_edit_context_are_only_for_the_coordinator(self):
+        fields = {"session_id": "parent", "tool_name": "apply_patch", "prompt": "sentinel-prompt",
+                  "tool_input": {"command": "sentinel-patch"}, "tool_response": "sentinel-output",
+                  "cwd": "sentinel-path", "transcript_path": "sentinel-archive"}
+        for action in ("prompt-submit", "review-prompt", "post-edit"):
+            for marker in ("agent_id", "agent_type", "parent_agent_id"):
+                with self.subTest(action=action, marker=marker):
+                    self.assertEqual(self.event(action, **fields, **{marker: "child"}), {})
+            self.assertNotIn("sentinel-", json.dumps(self.event(action, **fields)))
 
-    def test_claude_notebook_edit_keeps_symlink_and_nested_owner_boundaries(self):
-        (self.root / "linked.ipynb").symlink_to(self.root / "analysis.ipynb")
-        child = self.root / "child"
-        subprocess.run(["git", "init", "-q", str(child)], check=True)
-        for name in ("linked.ipynb", "child/analysis.ipynb", "../analysis.ipynb"):
-            with self.subTest(name=name):
-                self.task["assignments"][name] = "writer"
-                payload = self.payload("", tool_name="NotebookEdit",
-                                       tool_input={"notebook_path": name})
-                self.assertIn("hookSpecificOutput", pre_tool(payload, self.store))
+        prompt = self.event("prompt-submit", **fields)["hookSpecificOutput"]
+        self.assertEqual(prompt["hookEventName"], "UserPromptSubmit")
+        for instruction in ("pull ROOT", "git commit", "git push", "exact paths", "remote SHA",
+                            "required_reviewers", "offline", "--state-dir"):
+            self.assertIn(instruction, prompt["additionalContext"])
+        review = self.event("review-prompt", **fields)["hookSpecificOutput"]
+        self.assertNotIn("pull ROOT", review["additionalContext"])
 
-    def test_other_author_cannot_edit_assigned_path(self):
-        patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-        self.assertIn("hookSpecificOutput", pre_tool(self.payload(patch, agent_id="other"), self.store))
-        self.assertEqual(pre_tool(self.payload(patch, agent_id="session"), self.store), {})
+        edit = self.event("post-edit", **fields)
+        self.assertEqual(set(edit), {"hookSpecificOutput"})
+        self.assertEqual(edit["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+        for instruction in ("ecosystem_reviewer", "ecosystem_security_reviewer", "Await all reports",
+                            "even in one file", "before commit", "work alone"):
+            self.assertIn(instruction, edit["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.event("post-edit", tool_name="Bash"), {})
+        self.assertFalse(self.state.exists())
 
-    def test_child_native_session_follows_registered_author(self):
-        patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-        self.assertEqual(pre_tool(self.payload(patch, session_id="child-session"), self.store), {})
+    def test_legacy_shell_checks_recognize_direct_commands_and_actual_flags(self):
+        for command in ("git reset --hard", "git -C '/tmp/repo 1' push --force", "rm file",
+                        "sudo -u user git push --force", "git status\ngit push --force-with-lease",
+                        "git status && git push origin -f", "git push --force-with-lease=main:abc",
+                        "sudo /bin/rm file", "git clean -fd", "git checkout -- note.md",
+                        "git filter-branch --all", "curl https://example.test"):
+            for tool in ("Bash", "functions.exec_command"):
+                with self.subTest(command=command, tool=tool):
+                    result = self.event("pre-tool", tool_name=tool, tool_input={"cmd": command})
+                    self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
+        with patch.object(hooks, "IS_WINDOWS", True):
+            for command in (r"Microsoft.PowerShell.Management\Remove-Item file",
+                            r"& 'C:\Program Files\Git\bin\git.exe' push --force"):
+                self.assertIsNotNone(hooks.destructive_command_reason(command))
 
-    def test_task_local_routing_uuid_resolves_to_the_assigned_native_agent(self):
-        self.task["actor_sessions"] = {"writer": "writer-uuid", "session": "parent-uuid"}
-        patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-        payload = self.payload(patch, session_id="writer-uuid", agent_id=None)
-        self.assertEqual(pre_tool(payload, self.store), {})
-        self.assertEqual(stop(payload, self.store)["decision"], "block")
-        parent = self.payload(patch, session_id="parent-uuid", agent_id=None)
-        self.assertEqual(pre_tool(parent, self.store), {})
-        stranger = self.payload(patch, session_id="stranger-uuid", agent_id=None)
-        self.assertIn("hookSpecificOutput", pre_tool(stranger, self.store))
-        self.assertEqual(stop(stranger, self.store), {})
+    def test_ordinary_git_and_quoted_examples_pass_legacy_shell_checks(self):
+        for command in ("git push origin tema-f", "git push origin topic--force", "git push",
+                        "git push origin main # --force is unnecessary", "git push -- origin -f",
+                        'git commit -m "Document git push --force here"',
+                        "git commit -m 'Example: git reset --hard; rm file'", "git status --short"):
+            with self.subTest(command=command):
+                self.assertEqual(self.event("pre-tool", tool_name="Bash", tool_input={"command": command}), {})
+                self.assertEqual(copilot_hooks.pre_tool({"toolName": "bash", "toolArgs": {"command": command}}), {})
 
-    def test_parent_session_group_does_not_grant_an_unmapped_actor_write_access(self):
-        self.task["session_id"] = "parent-uuid"
-        self.task["actor_sessions"] = {"writer": "writer-uuid"}
-        patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-        payload = self.payload(patch, session_id="parent-uuid", agent_id=None)
-        self.assertIn("hookSpecificOutput", pre_tool(payload, self.store))
-        self.assertEqual(stop(payload, self.store)["decision"], "block")
+    def test_stop_is_advisory_and_limited_to_current_participants(self):
+        store = self.save_task(actor_sessions={"writer": "child"}, actor_session_history={"writer": ["old"]})
+        self.save_task("unrelated", session_id="other", actor_sessions={"writer": "sibling"})
+        self.save_task("done", status="closed")
+        before = store.list_tasks()
+        for session, actor in (("parent", None), ("parent", "writer"), ("parent", "child"),
+                               ("child", None), ("child", "writer")):
+            with self.subTest(session=session, actor=actor):
+                result = self.event("stop", session_id=session, agent_id=actor)
+                self.assertEqual(set(result), {"systemMessage"})
+                self.assertIn("note", result["systemMessage"])
+                self.assertNotIn("unrelated", result["systemMessage"])
+                self.assertNotIn("done", result["systemMessage"])
+        for session, actor in (("unrelated-session", "writer"), ("other", "child"),
+                               ("parent", "unassigned"), ("old", "writer")):
+            with self.subTest(session=session, actor=actor):
+                self.assertEqual(self.event("stop", session_id=session, agent_id=actor), {})
+        self.assertEqual(store.list_tasks(), before)
 
-    def test_conflicting_canonical_label_and_session_are_denied(self):
-        self.task["actor_sessions"] = {"writer": "writer-uuid"}
-        patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-        self.assertEqual(pre_tool(self.payload(patch, session_id="writer-uuid"), self.store), {})
-        self.assertIn("hookSpecificOutput", pre_tool(self.payload(patch, session_id="other-uuid"), self.store))
+    def test_copilot_and_shared_reminders_have_the_same_session_and_size_limits(self):
+        for index in range(9):
+            self.save_task(f"note-{index}")
+        result = self.event("stop", session_id="parent")
+        copilot = copilot_hooks.start_context({"sessionId": "parent"})
+        for text in (result["systemMessage"], copilot["additionalContext"]):
+            self.assertIn("note-7", text)
+            self.assertNotIn("note-8", text)
+        self.assertEqual(copilot_hooks.subagent_stop({
+            "sessionId": "other", "agentId": "writer", "response": "work complete",
+        }), {})
 
-    def test_conflicting_routing_uuid_and_session_are_denied(self):
-        self.task["actor_sessions"] = {"writer": "writer-uuid"}
-        patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-        matched = self.payload(patch, session_id="writer-uuid", agent_id="writer-uuid")
-        self.assertEqual(pre_tool(matched, self.store), {})
-        conflict = self.payload(patch, session_id="other-uuid", agent_id="writer-uuid")
-        self.assertIn("hookSpecificOutput", pre_tool(conflict, self.store))
-        self.assertEqual(stop(conflict, self.store), {})
-
-    def test_native_parent_session_and_child_actor_keep_exact_child_scope(self):
-        # Native contract: session_id is the parent session, while agent_id is
-        # the subagent's thread UUID (learn.chatgpt.com/docs/hooks).
-        self.task["actor_sessions"] = {"writer": "writer-uuid", "sibling": "sibling-uuid"}
-        self.task["assignments"]["renamed.md"] = "sibling"
-        patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-        for observed in ("writer", "writer-uuid"):
-            with self.subTest(observed=observed):
-                payload = self.payload(patch, session_id="session", agent_id=observed)
-                self.assertEqual(pre_tool(payload, self.store), {})
-                self.assertEqual(stop(payload, self.store)["decision"], "block")
-        sibling = self.payload(patch, session_id="session", agent_id="sibling-uuid")
-        self.assertIn("hookSpecificOutput", pre_tool(sibling, self.store))
-        stranger = self.payload(patch, session_id="unrelated-parent", agent_id="writer-uuid")
-        self.assertIn("hookSpecificOutput", pre_tool(stranger, self.store))
-
-    def test_scope_denial_reports_only_bounded_routing_identifiers(self):
-        patch = "*** Begin Patch\n*** Add File: note.md\n+private-tool-content\n*** End Patch"
-        response = pre_tool(self.payload(patch, session_id="unregistered", agent_id="unknown"), self.store)
-        reason = response["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertIn("session=unregistered actor=unknown", reason)
-        self.assertNotIn("private-tool-content", reason)
-        self.assertNotIn("note.md", reason)
-        response = pre_tool(self.payload(patch, agent_id="private content\n"), self.store)
-        self.assertIn("actor=<invalid-id>", response["hookSpecificOutput"]["permissionDecisionReason"])
-
-    def test_actor_mapping_is_scoped_to_its_own_task(self):
-        self.task["actor_sessions"] = {"writer": "writer-uuid"}
-        unrelated = {**self.task, "id": "unrelated", "root": str(self.root / "other"),
-                     "actor_sessions": {"writer": "other-uuid"}}
-        self.store.tasks.insert(0, unrelated)
-        patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-        payload = self.payload(patch, session_id="writer-uuid")
-        self.assertEqual(pre_tool(payload, self.store), {})
-        self.assertIn("note.", stop(payload, self.store)["reason"])
-        self.assertNotIn("unrelated", stop(payload, self.store)["reason"])
-
-    def test_ambiguous_and_historical_actor_mappings_do_not_grant_access(self):
-        patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-        payload = self.payload(patch, session_id="old-uuid", agent_id=None)
-        self.task["actor_sessions"] = {"writer": "new-uuid"}
-        self.task["actor_session_history"] = {"writer": ["old-uuid"]}
-        self.assertIn("hookSpecificOutput", pre_tool(payload, self.store))
-        self.assertEqual(stop(payload, self.store), {})
-        self.task["actor_sessions"] = {"writer": "old-uuid", "session": "old-uuid"}
-        self.assertIn("hookSpecificOutput", pre_tool(payload, self.store))
-
-    def test_symlink_and_parent_traversal_are_denied(self):
-        (self.root / "linked").symlink_to(self.root, target_is_directory=True)
-        self.task["assignments"]["linked/note.md"] = "writer"
-        for name in ("linked/note.md", "../note.md"):
-            with self.subTest(name=name):
-                patch = f"*** Begin Patch\n*** Add File: {name}\n+text\n*** End Patch"
-                self.assertIn("hookSpecificOutput", pre_tool(self.payload(patch), self.store))
-
-    def test_nested_repository_requires_its_own_task(self):
-        child = self.root / "child"
-        subprocess.run(["git", "init", "-q", str(child)], check=True)
-        self.task["assignments"]["child/note.md"] = "writer"
-        patch = "*** Begin Patch\n*** Add File: child/note.md\n+text\n*** End Patch"
-        self.assertIn("hookSpecificOutput", pre_tool(self.payload(patch), self.store))
-
-    def test_conflicting_patch_fields_and_malformed_patch_are_denied(self):
-        value = self.payload("*** Begin Patch\n*** Add File: note.md\n+x\n*** End Patch")
-        value["tool_input"]["patch"] = "different"
-        self.assertIn("hookSpecificOutput", pre_tool(value, self.store))
-        with self.assertRaises(HookError):
-            patch_paths("*** Begin Patch\n*** Move to: note.md\n*** End Patch")
-
-    def test_destructive_guard_covers_native_shell_aliases(self):
-        for tool in ("Bash", "functions.exec_command"):
-            for command in ("git reset --hard", "git -C '/tmp/repo' push --force", "rm file",
-                            "sudo /bin/rm file", "git clean -fd", "git checkout -- note.md",
-                            "git filter-branch --all", "curl https://example.test"):
-                with self.subTest(tool=tool, command=command):
-                    payload = {"tool_name": tool, "tool_input": {"cmd": command}}
-                    self.assertIn("hookSpecificOutput", pre_tool(payload, Tasks([])))
-        self.assertEqual(pre_tool({"tool_name": "Bash", "tool_input": {"command": "git status --short"}}, Tasks([])), {})
-
-    def test_stop_reports_pending_once_without_closing(self):
-        payload = {"session_id": "session", "cwd": str(self.root)}
-        self.assertEqual(stop(payload, self.store)["decision"], "block")
-        self.assertIn("systemMessage", stop({**payload, "stop_hook_active": True}, self.store))
-        self.assertEqual(len(self.store.tasks), 1)
-        self.assertEqual(stop({"session_id": "unrelated"}, self.store), {})
-        self.assertEqual(stop(payload, Tasks([])), {})
+    def test_stop_never_opens_private_capture_and_never_blocks_on_ledger_errors(self):
+        with patch.object(EngieLearningStore, "existing", side_effect=AssertionError("Private access")):
+            self.assertEqual(self.event("stop", session_id="parent"), {})
+            self.assertEqual(copilot_hooks.agent_stop({"sessionId": "parent"}), {})
+            self.assertFalse(self.state.exists())
+            self.save_task()
+            error = StringIO()
+            with redirect_stderr(error):
+                self.assertEqual(copilot_hooks.agent_stop({"sessionId": "parent"}), {})
+            self.assertIn("note", error.getvalue())
+        with patch.object(Store, "list_tasks", side_effect=OSError("private details")):
+            result = self.event("stop", session_id="parent")
+            self.assertEqual(set(result), {"systemMessage"})
+            self.assertIn("unverified", result["systemMessage"])
+            self.assertNotIn("private details", result["systemMessage"])
 
     def test_hooks_remain_responsive_while_publication_holds_the_ledger_lock(self):
-        store = Store(self.root / "state")
+        store = self.save_task()
         with store._lock():
-            store.save_locked({**self.task, "schema": 1, "status": "open"})
-            environment = {**os.environ, "CONSTELLATION_STATE_DIR": str(store.root)}
-            patch = "*** Begin Patch\n*** Add File: note.md\n+text\n*** End Patch"
-            for event, payload in (("pre-tool", self.payload(patch)),
-                                   ("stop", {"session_id": "session"})):
+            for action in ("pre-tool", "stop"):
                 result = subprocess.run(
-                    [sys.executable, "-c", f"from constellation.hooks import main; main('{event}')"],
-                    input=json.dumps(payload), capture_output=True, text=True,
-                    timeout=3, check=True, env=environment,
-                )
+                    [sys.executable, "-B", "-c", f"from constellation.hooks import main; main('{action}')"],
+                    input=json.dumps({"session_id": "parent", "tool_name": "apply_patch"}),
+                    capture_output=True, text=True, timeout=3, check=True)
                 response = json.loads(result.stdout)
-                self.assertEqual(response, {} if event == "pre-tool" else stop(payload, store))
+                self.assertEqual(set(response), set() if action == "pre-tool" else {"systemMessage"})
 
 
 if __name__ == "__main__":

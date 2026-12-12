@@ -41,6 +41,7 @@ BEGIN = '# BEGIN Constellation native entries'
 END = '# END Constellation native entries'
 CLIENTS = ('all', 'codex', 'claude', 'copilot', 'visual-studio')
 CODEX_HOOK_ACTIONS = {'PreToolUse': 'pre-tool', 'Stop': 'stop', 'UserPromptSubmit': 'prompt-submit'}
+CODEX_USER_HOOK_ACTIONS = {'UserPromptSubmit': 'prompt-submit', 'PostToolUse': 'post-edit', 'Stop': 'stop'}
 UNREAD = object()
 
 
@@ -107,6 +108,14 @@ def _portable_path(path: Path) -> None:
             raise ValueError(f'Installation parent is not a directory: {entry}')
     if path.is_file() and path.lstat().st_nlink > 1:
         raise ValueError(f'Installation path is a multiply linked file: {path}')
+
+
+def _user_directory(directory: Path) -> None:
+    """Keep user-only entries and recovery files outside Git worktrees."""
+    _portable_path(directory)
+    for parent in (directory, *directory.parents):
+        if parent.name.casefold() == '.git' or os.path.lexists(parent / '.git'):
+            raise ValueError(f'User-only installation cannot write inside a Git repository: {parent}')
 
 
 def _managed_entries(source: Path, state_dir: Path) -> dict[Path, Mapping[str, Any] | None]:
@@ -194,10 +203,36 @@ def _toml_blocks(text: str) -> list[str]:
     return [text[:starts[0]]] + [text[a:b] for a, b in zip(starts, starts[1:] + [len(text)])]
 
 
-def _native_config(text: str, source: Path, home: Path, entries: list[dict[str, Any]], agents: list[dict[str, Any]]) -> str:
+def _agent_tables(agents: Sequence[Mapping[str, Any]]) -> str:
+    """Render native role references without copying instructions into config.toml."""
+    tables = ''
+    for agent in agents:
+        tables += f'\n[agents.{json.dumps(agent["name"])}]\n'
+        tables += f'description = {json.dumps(agent["description"], ensure_ascii=False)}\n'
+        tables += f'config_file = {json.dumps(str(agent["path"]), ensure_ascii=False)}\n'
+    return tables
+
+
+def _native_config(text: str, source: Path, home: Path, entries: list[dict[str, Any]],
+                   agents: list[dict[str, Any]], *, user_only: bool = False) -> str:
     """Replace only owned references; preserve unrelated TOML, including memories."""
     original_text = text
     original_config = tomllib.loads(text)
+    if user_only:
+        # This scope only adds missing roles. A full migration can also change
+        # legacy plugin settings, skill preferences and trust records.
+        existing = original_config.get('agents', {})
+        for agent in agents:
+            name = agent['name']
+            if name in existing and (not isinstance(existing[name], dict)
+                                     or existing[name].get('config_file') != str(agent['path'])):
+                raise ValueError(f'Codex agent name already belongs to a different source: {name}')
+        missing = [agent for agent in agents if agent['name'] not in existing]
+        if not missing:
+            return text
+        result = text + '\n' + BEGIN + '\n' + _agent_tables(missing) + END + '\n'
+        tomllib.loads(result)
+        return result
     text = re.sub(re.escape(BEGIN) + r'.*?' + re.escape(END) + r'\n?', '', text, flags=re.DOTALL)
     old_skills = {str(Path(row['source']) / filename) for row in entries for filename in ('SKILL.md', 'skill.md')}
     old_skills.update(str(home / 'OmarOS/.agents/skills' / row['name'] / 'SKILL.md') for row in entries if row['group'] == 'omaros')
@@ -228,10 +263,7 @@ def _native_config(text: str, source: Path, home: Path, entries: list[dict[str, 
         block = re.sub(r'^# (?:BEGIN|END) constellation managed agent policy\n?', '', block, flags=re.MULTILINE)
         preserved.append(block)
     result = ''.join(preserved).rstrip() + '\n\n' + BEGIN + '\n'
-    for agent in agents:
-        result += f'\n[agents.{json.dumps(agent["name"])}]\n'
-        result += f'description = {json.dumps(agent["description"], ensure_ascii=False)}\n'
-        result += f'config_file = {json.dumps(str(agent["path"]), ensure_ascii=False)}\n'
+    result += _agent_tables(agents)
     # Read presence before removing managed markers, which may enclose an
     # existing disabled entry. A removed plugin must stay absent on reinstall.
     if 'constellation@constellation' in original_config.get('plugins', {}):
@@ -370,7 +402,7 @@ def _powershell_command(argv: Sequence[str]) -> str:
     return '& ' + ' '.join(quoted) + '; exit $LASTEXITCODE'
 
 
-def _owned_codex_hook(handler: Mapping[str, Any], source: Path, home: Path) -> bool:
+def _owned_codex_hook(handler: Mapping[str, Any], source: Path, home: Path, *, user_only: bool = False) -> bool:
     """Identify previous output by exact script and action, irrespective of state root."""
     command = handler.get('command')
     if handler.get('type') != 'command' or not isinstance(command, str):
@@ -384,6 +416,8 @@ def _owned_codex_hook(handler: Mapping[str, Any], source: Path, home: Path) -> b
             argv = shlex.split(command)
         except ValueError:
             return False
+    if argv[1:3] == ['-I', '-B']:
+        del argv[1:3]
     if len(argv) < 2 or not Path(argv[0]).name.casefold().startswith(('python', 'py.')):
         return False
     target = Path(argv[1])
@@ -391,31 +425,33 @@ def _owned_codex_hook(handler: Mapping[str, Any], source: Path, home: Path) -> b
         tail = argv[2:]
         if len(tail) >= 2 and tail[0] == '--state-dir':
             tail = tail[2:]
-        return len(tail) == 2 and tail[0] == 'hook' and tail[1] in CODEX_HOOK_ACTIONS.values()
-    return target == home / '.codex/hooks/omaros_permission_guard.py'
+        return len(tail) == 2 and tail[0] == 'hook' and tail[1] in (
+            *CODEX_HOOK_ACTIONS.values(), *CODEX_USER_HOOK_ACTIONS.values())
+    return not user_only and target == home / '.codex/hooks/omaros_permission_guard.py'
 
 
 def _codex_entries(source: Path, home: Path, state_dir: Path,
                    agents: list[dict[str, Any]], entries: list[dict[str, Any]],
-                   projects: list[dict[str, Any]], add: AddOperation) -> dict[str, Any]:
+                   projects: list[dict[str, Any]], add: AddOperation, *,
+                   user_only: bool = False) -> dict[str, Any]:
     """Plan Codex settings and the shared skill discovery locations."""
     codex = home / '.codex'
     config = codex / 'config.toml'
     instructions = source / 'instructions/AGENTS.md'
     hooks_path = codex / 'hooks.json'
-    if os.name == 'nt':
+    if user_only or os.name == 'nt':
         for path in (config, hooks_path):
             _portable_path(path)
     config_bytes = config.read_bytes() if config.exists() else None
     config_text = config_bytes.decode('utf-8') if config_bytes is not None else ''
-    add(config, 'write', _native_config(config_text, source, home, entries, agents),
+    add(config, 'write', _native_config(config_text, source, home, entries, agents, user_only=user_only),
         expected_content=config_bytes)
-    if instructions.is_file():
+    if not user_only and instructions.is_file():
         if os.name == 'nt':
             add(codex / 'AGENTS.md', 'managed-write', instructions.read_bytes().decode('utf-8'))
         else:
             add(codex / 'AGENTS.md', 'symlink', str(instructions))
-    if os.name != 'nt':
+    if not user_only and os.name != 'nt':
         for path in (codex / 'agents').glob('*.toml'):
             data = tomllib.loads(path.read_text(encoding='utf-8'))
             if data.get('name') in {row['name'] for row in agents}:
@@ -428,20 +464,25 @@ def _codex_entries(source: Path, home: Path, state_dir: Path,
         retained = []
         for group in groups:
             handlers = [handler for handler in group.get('hooks', [])
-                        if not _owned_codex_hook(handler, source, home)]
+                        if not _owned_codex_hook(handler, source, home, user_only=user_only)]
             if handlers:
                 retained.append({**group, 'hooks': handlers})
         hook_groups[event] = retained
-    argv = [sys.executable, str(source / 'constellation.py')]
+    argv = [sys.executable, '-I', '-B'] if user_only else [sys.executable]
+    argv.append(str(source / 'constellation.py'))
     if state_dir != default_state_dir().resolve():
         argv.extend(['--state-dir', str(state_dir)])
     argv.append('hook')
-    for event, action in CODEX_HOOK_ACTIONS.items():
+    actions = CODEX_USER_HOOK_ACTIONS if user_only else CODEX_HOOK_ACTIONS
+    for event, action in actions.items():
         command = _powershell_command([*argv, action]) if os.name == 'nt' else shlex.join([*argv, action])
         handler = {'type': 'command', 'command': command, 'timeout': 10}
         if os.name == 'nt':
             handler['commandWindows'] = command
-        hook_groups.setdefault(event, []).append({'hooks': [handler]})
+        hook_group: dict[str, Any] = {'hooks': [handler]}
+        if event == 'PostToolUse':
+            hook_group['matcher'] = '^apply_patch$'
+        hook_groups.setdefault(event, []).append(hook_group)
     hooks['hooks'] = {event: groups for event, groups in hook_groups.items() if groups}
     add(hooks_path, 'write', _json(hooks), expected_content=hooks_bytes)
     core_names = {row['name'] for row in entries if row['group'] == 'core'}
@@ -454,6 +495,11 @@ def _codex_entries(source: Path, home: Path, state_dir: Path,
     links = []
     for row in entries:
         target = source / row['destination']
+        if user_only:
+            name = row['name']
+            if (not name or Path(name).name != name or name.casefold() in {'.', '..', '.git'}
+                    or target != source / 'skills/core' / name):
+                raise ValueError(f'Expected a canonical global skill: {name}')
         if not target.is_dir() or not (target / 'SKILL.md').is_file():
             raise ValueError(f'Missing preserved skill: {target}')
         group, name = row['group'], row['name']
@@ -553,7 +599,7 @@ def _effective_hooks(root: Path) -> dict[str, Any]:
 def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = None,
                *, client: str = 'all', copilot_home: Path | None = None,
                visual_studio_agent_dir: Path | None = None,
-               project_root: Path | None = None) -> dict[str, Any]:
+               project_root: Path | None = None, user_only: bool = False) -> dict[str, Any]:
     """Describe native installation without changing files.
 
     Args:
@@ -564,12 +610,16 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
         copilot_home: Explicit Copilot CLI directory when customized.
         visual_studio_agent_dir: Explicit Visual Studio personal agent directory.
         project_root: Exact Git repository for a Visual Studio workspace install.
+        user_only: Install Codex roles, advisory hooks and global skills only.
+            Keep personal instructions and project discovery entries untouched.
 
     Returns:
         Planned operations with expected fingerprints and preserved conflicts.
     """
     if client not in CLIENTS:
         raise ValueError(f'Select an installation client from {", ".join(CLIENTS)}')
+    if user_only and client != 'codex':
+        raise ValueError('--user-only requires --client codex')
     visual_studio_options = int(visual_studio_agent_dir is not None) + int(project_root is not None)
     if client == 'visual-studio' and visual_studio_options != 1:
         raise ValueError('Visual Studio requires exactly one of --visual-studio-agent-dir or --project-root')
@@ -585,9 +635,12 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
         _portable_path(home)
         _portable_path(state_dir)
     home, state_dir = home.resolve(), state_dir.resolve()
+    if user_only:
+        for directory in (home / '.codex', home / '.agents/skills', state_dir / 'installations'):
+            _user_directory(directory)
     if directory_trees_overlap(state_dir, source):
         raise ValueError('Installation receipts and source must use separate directory trees')
-    install_project_payloads = client in {'all', 'codex', 'claude'}
+    install_project_payloads = not user_only and client in {'all', 'codex', 'claude'}
     projects = load_projects(source, home, state_dir=state_dir) if install_project_payloads or project_root else []
     native_projects = [
         row for row in projects
@@ -613,7 +666,12 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
                 and visual_studio_scope.expanduser().absolute().drive.casefold() != state_dir.drive.casefold()):
             raise ValueError('Visual Studio scope and receipts must share a volume; select a private --state-dir on that volume')
     inventory = json.loads((source / 'resource-inventory.json').read_bytes())
-    entries = relocate_entries(source, inventory['entries'], projects)
+    if user_only:
+        # User configuration must not depend on project availability, Git
+        # ownership checks or the state of a machine-specific project registry.
+        entries = [row for row in inventory['entries'] if row['group'] == 'core']
+    else:
+        entries = relocate_entries(source, inventory['entries'], projects)
     agents = []
     for path in sorted((source / 'agents').glob('*.toml')):
         data = tomllib.loads(path.read_bytes().decode('utf-8'))
@@ -637,7 +695,7 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
         if kind == 'managed-write':
             kind = 'write'
         tree = kind == 'managed-tree'
-        portable = managed or os.name == 'nt' or client == 'visual-studio'
+        portable = managed or os.name == 'nt' or client == 'visual-studio' or (user_only and kind == 'write')
         if project_root is not None:
             try:
                 verify_project_entry_owner(path, project_root)
@@ -646,6 +704,10 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
                 return False
         if kind == 'symlink' and value is not None:
             desired_links[str(path)] = value
+            if user_only:
+                if os.path.lexists(path) and not (path.is_symlink() and os.readlink(path) == value):
+                    conflicts.append({'path': str(path), 'reason': 'Preserved a different user skill'})
+                    return False
         if portable:
             try:
                 _portable_path(path)
@@ -690,12 +752,17 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
         if kind == 'symlink' and path.is_symlink() and os.readlink(path) == value:
             operations.pop(str(path), None)
             return True
-        if kind == 'write' and path.is_file() and not path.is_symlink() and path.read_bytes() == value.encode('utf-8'):
-            return True
+        if kind == 'write':
+            if value is None:
+                raise ValueError('A native write requires file content')
+            if path.is_file() and not path.is_symlink() and path.read_bytes() == value.encode('utf-8'):
+                return True
         if kind == 'remove' and current is None:
             return True
 
-        operation = {'path': str(path), 'kind': kind, 'value': value, 'before': current}
+        operation: dict[str, Any] = {'path': str(path), 'kind': kind, 'value': value, 'before': current}
+        if user_only:
+            operation['user_only'] = True
         if project_root is not None:
             operation['project_root'] = str(project_root)
         if portable:
@@ -706,6 +773,8 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
             operation['acl_scope'] = 'tree' if tree else 'entry'
             operation['before_acl'] = current_acl
         if tree:
+            if value is None:
+                raise ValueError('A projected skill requires its source directory')
             files = _projected_files(source, Path(value))
             if current is not None and path.is_dir():
                 native_paths = [entry for entry in _tree_paths(path) if entry.is_file()]
@@ -725,6 +794,7 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
 
     result: dict[str, Any] = {
         'schema': 1, 'source': str(source), 'home': str(home), 'state_dir': str(state_dir), 'client': client,
+        'user_only': user_only,
         'agent_names': [row['name'] for row in agents], 'skill_links': [], 'preserved_variants': [],
         'hook_trust': 'pending_native_review', 'git_hook_projects_skipped': [], 'git_hook_conflicts': [],
         'retired_skill_links': [], 'skill_link_conflicts': [], 'install_conflicts': conflicts,
@@ -737,9 +807,11 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
         result['skill_links'] = result['copilot_shared_skills']
         discovery_directories.append(home / '.agents/skills')
     if client in {'all', 'codex'}:
-        result.update(_codex_entries(source, home, state_dir, agents, entries, projects, add))
-        discovery_directories.extend(root / '.agents/skills' for root in
-                                     [home, *(Path(row['root']) for row in projects if row['management'] == 'native')])
+        result.update(_codex_entries(source, home, state_dir, agents, entries, projects, add,
+                                     user_only=user_only))
+        if not user_only:
+            discovery_directories.extend(root / '.agents/skills' for root in
+                                         [home, *(Path(row['root']) for row in projects if row['management'] == 'native')])
     if client in {'all', 'claude'}:
         from .claude import plan_entries as claude_entries
 
@@ -766,6 +838,9 @@ def build_plan(source: Path, home: Path | None = None, state_dir: Path | None = 
         result.update(_retire_stale_skill_links(
             source, discovery_directories, desired_links, protected, operations, add, project_directories))
     result['operations'] = list(operations.values())
+    if user_only and str(home / '.codex/hooks.json') not in operations:
+        # A no-op reinstall cannot infer or reset trust decisions made in /hooks.
+        result['hook_trust'] = 'managed_by_codex'
     result['native_project_roots'] = list(dict.fromkeys([
         *(row['root'] for row in native_projects),
         *([str(project_root.expanduser().resolve())] if project_root is not None else []),
@@ -818,6 +893,8 @@ def _values_fingerprint(values: list[str]) -> str:
 def _current(operation: dict[str, Any]) -> str | None:
     _verify_skill_parent(operation)
     path = Path(operation['path'])
+    if operation.get('user_only'):
+        _user_directory(path.parent)
     if operation['kind'] == 'git-hooks':
         return _values_fingerprint(_git_hooks(path))
     if 'project_root' in operation:
@@ -981,12 +1058,18 @@ def apply_plan(plan: dict[str, Any]) -> Path:
         if 'effective_hooks_before' in operation and _effective_hooks(path) != operation['effective_hooks_before']:
             raise ValueError(f'Active Git hooks changed after planning: {path}')
     installations = state_dir / 'installations'
+    if plan.get('user_only'):
+        _user_directory(installations)
     directory = installations / f'{time.strftime("%Y%m%dT%H%M%S")}-{uuid.uuid4().hex[:8]}'
     if os.name == 'nt':
         for private in (state_dir, installations, directory):
             secure_mkdir(private)
     else:
-        directory.mkdir(parents=True, mode=0o700)
+        # mkdir(parents=True) applies mode only to the leaf. Create each new
+        # private directory explicitly and preserve existing user-selected modes.
+        state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+        installations.mkdir(mode=0o700, exist_ok=True)
+        directory.mkdir(mode=0o700)
         os.chmod(directory, 0o700)
     receipt_path = directory / 'receipt.json'
     receipt = {'schema': 1, 'source': plan['source'], 'created_ns': time.time_ns(), 'status': 'applying',
@@ -1250,6 +1333,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--state-dir', type=Path, default=os.environ.get('CONSTELLATION_STATE_DIR'))
     parser.add_argument('--client', choices=CLIENTS, default='all',
                         help='Choose a native client, or all three CLI integrations (default)')
+    parser.add_argument('--user-only', action='store_true',
+                        help='Install Codex roles, advisory hooks and global skills without project changes')
     parser.add_argument('--copilot-home', type=Path,
                         default=Path(os.environ['COPILOT_HOME']) if os.environ.get('COPILOT_HOME') else None,
                         help='Copilot configuration directory (defaults to COPILOT_HOME or HOME/.copilot)')
@@ -1263,7 +1348,7 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument('--rollback', type=Path)
     options = parser.parse_args(argv)
     if options.rollback:
-        if options.visual_studio_agent_dir or options.project_root:
+        if options.visual_studio_agent_dir or options.project_root or options.user_only:
             parser.error('Rollback selects its scope from the receipt')
         result = rollback(options.rollback)
         print(_json({'status': result['status'], 'receipt': str(options.rollback)}), end='')
@@ -1271,16 +1356,17 @@ def main(argv: list[str] | None = None) -> int:
         plan = build_plan(options.source, options.home, options.state_dir,
                           client=options.client, copilot_home=options.copilot_home,
                           visual_studio_agent_dir=options.visual_studio_agent_dir,
-                          project_root=options.project_root)
+                          project_root=options.project_root, user_only=options.user_only)
         if options.apply:
-            receipt = apply_plan(plan)
+            receipt = None if options.user_only and not plan['operations'] else apply_plan(plan)
             report = {key: value for key, value in plan.items() if key.endswith(
                 ('_conflicts', '_status', '_projects_skipped', '_domain_documents', '_skill_links')
             )}
-            status = 'installed_with_conflicts' if any(
-                value for key, value in report.items() if key.endswith('_conflicts')
-            ) else 'installed'
-            print(_json({'status': status, 'receipt': str(receipt), 'hook_trust': plan['hook_trust'],
+            status = 'installed' if receipt else 'unchanged'
+            if any(value for key, value in report.items() if key.endswith('_conflicts')):
+                status = 'installed_with_conflicts'
+            print(_json({'status': status, 'receipt': str(receipt) if receipt else None,
+                         'hook_trust': plan['hook_trust'],
                          **report}), end='')
         else:
             print(_json({**plan, 'operations': [{k: v for k, v in op.items() if k != 'value'} for op in plan['operations']]}), end='')

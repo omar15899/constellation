@@ -1,13 +1,19 @@
 """Behavioral tests of native entry installation and guarded recovery."""
 import json
+import os
 from pathlib import Path
+import shlex
+import stat
 import subprocess
+import sys
 import tempfile
 import tomllib
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from constellation import install
+from resources import vault
 
 
 class InstallTests(unittest.TestCase):
@@ -61,6 +67,104 @@ class InstallTests(unittest.TestCase):
         plan = self.plan()
         self.assertFalse(any(op['path'] in (str(self.config), str(hooks)) for op in plan['operations']))
         self.assertEqual(len(json.loads(hooks.read_text())['hooks']['Stop']), 2)
+
+    def test_user_only_installs_advisory_hooks_without_project_or_personal_changes(self):
+        project = self.base / 'project'
+        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        subprocess.run(['git', '-C', str(project), 'config', 'core.hooksPath', '.githooks'], check=True)
+        (self.source / 'profiles').mkdir()
+        (self.source / 'profiles/projects.json').write_text(json.dumps({'projects': [
+            {'id': 'project', 'root': str(project), 'management': 'native'}]}))
+        # A missing project skill must not prevent installation of global roles.
+        self.entries.append({'group': 'project', 'name': 'local', 'destination': 'skills/project/local',
+                             'project_root': str(project)})
+        (self.source / 'resource-inventory.json').write_text(json.dumps({'entries': self.entries}))
+        personal = self.home / '.codex/AGENTS.md'
+        personal.write_text('My own instructions.\n')
+        hooks = self.home / '.codex/hooks.json'
+        own = {'type': 'command', 'command': 'echo keep'}
+        legacy = {'type': 'command', 'command': shlex.join(
+            [sys.executable, str(self.source / 'constellation.py'), 'hook', 'pre-tool'])}
+        original_hooks = json.dumps({'hooks': {'PreToolUse': [{'hooks': [own, legacy]}]}})
+        hooks.write_text(original_hooks)
+        before = install.fingerprint(project)
+
+        def preview():
+            return install.build_plan(self.source, self.home, client='codex', user_only=True)
+
+        plan = preview()
+        self.assertEqual(plan['native_project_roots'], [])
+        self.assertEqual(plan['hook_trust'], 'pending_native_review')
+        self.assertEqual({op['path'] for op in plan['operations']}, {
+            str(self.config), str(hooks), str(self.home / '.agents/skills/coding')})
+        receipt = install.apply_plan(plan)
+        config = tomllib.loads(self.config.read_text())
+        self.assertEqual(len(config.pop('agents')), 8)
+        self.assertEqual(config, tomllib.loads(self.original))
+        self.assertEqual(personal.read_text(), 'My own instructions.\n')
+        self.assertFalse(personal.is_symlink())
+        installed = json.loads(hooks.read_text())['hooks']
+        self.assertEqual(installed.pop('PreToolUse'), [{'hooks': [own]}])
+        self.assertEqual(installed['PostToolUse'][0]['matcher'], '^apply_patch$')
+        commands = {event: shlex.split(groups[0]['hooks'][0]['command']) for event, groups in installed.items()}
+        self.assertEqual({event: args[-1] for event, args in commands.items()}, {
+            'UserPromptSubmit': 'prompt-submit', 'PostToolUse': 'post-edit', 'Stop': 'stop'})
+        self.assertTrue(all(args[1:3] == ['-I', '-B'] for args in commands.values()))
+        current = preview()
+        self.assertEqual(current['operations'], [])
+        self.assertEqual(current['hook_trust'], 'managed_by_codex')
+        self.assertEqual(install.fingerprint(project), before)
+        install.rollback(receipt)
+        self.assertEqual(hooks.read_text(), original_hooks)
+        self.assertEqual(self.config.read_text(), self.original)
+        self.assertFalse((self.home / '.agents/skills/coding').is_symlink())
+        self.assertEqual(install.fingerprint(project), before)
+
+    @unittest.skipUnless(os.name == 'posix', 'Private vault enrollment is POSIX-only')
+    def test_user_only_initializes_private_state_for_vault_enrollment(self):
+        profile = self.home / 'GitHub/Constellation/profiles/projects.json'
+        profile.parent.mkdir(parents=True)
+        self.enterContext(patch.object(vault, 'PROJECTS', profile))
+        self.enterContext(patch('pwd.getpwuid', return_value=SimpleNamespace(pw_dir=str(self.home))))
+        self.home.chmod(0o700)
+        root = self.home / 'vault'
+        previous = os.umask(0o022)
+        try:
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            binding = vault.vault_binding(root)
+            profile.write_text(json.dumps({'projects': [{
+                'id': 'omaros', 'root': str(root), 'management': 'native',
+                'filesystem_identity': {key: binding[key] for key in ('owner', 'git_dir')},
+            }]}))
+            plan = install.build_plan(self.source, self.home, client='codex', user_only=True)
+            install.apply_plan(plan)
+        finally:
+            os.umask(previous)
+
+        state = self.home / vault.RECEIPT.parent
+        self.assertEqual(stat.S_IMODE(state.stat().st_mode), 0o700)
+        self.assertEqual(vault.check_profile_binding(profile, str(root)), binding)
+        self.assertEqual(vault.bind_vault(root, apply=True)['status'], 'created')
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX directory modes')
+    def test_install_preserves_existing_state_directory_permissions(self):
+        state = self.base / 'selected-state'
+        state.mkdir()
+        state.chmod(0o750)
+        install.apply_plan(install.build_plan(self.source, self.home, state, client='codex', user_only=True))
+        self.assertEqual(stat.S_IMODE(state.stat().st_mode), 0o750)
+
+    def test_user_only_preserves_skill_collisions_and_rejects_project_receipts(self):
+        skill = self.home / '.agents/skills/coding'
+        skill.mkdir(parents=True)
+        (skill / 'SKILL.md').write_text('Personal coding method.')
+        plan = install.build_plan(self.source, self.home, client='codex', user_only=True)
+        self.assertEqual([conflict['path'] for conflict in plan['install_conflicts']], [str(skill)])
+        self.assertNotIn(str(skill), {op['path'] for op in plan['operations']})
+        project = self.base / 'project'
+        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        with self.assertRaisesRegex(ValueError, 'Git repository'):
+            install.build_plan(self.source, self.home, project / 'receipts', client='codex', user_only=True)
 
     def test_install_disables_only_existing_legacy_plugin(self):
         unrelated = '\n[plugins."other@provider"]\nenabled = true\nsetting = "preserve"\n'
@@ -189,7 +293,7 @@ class InstallTests(unittest.TestCase):
             'git_hooks_before': '.githooks',
         }]}))
         receipt = install.apply_plan(self.plan())
-        self.assertEqual(install._git_hooks(project), [str(self.source / 'git-hooks')])
+        self.assertEqual(install._git_hooks(project), ['.githooks'])
         subprocess.run(['git', '-C', str(project), 'config', 'user.name', 'Preserve User'], check=True)
         install.rollback(receipt)
         self.assertEqual(install._git_hooks(project), ['.githooks'])

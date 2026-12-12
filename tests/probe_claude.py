@@ -1,10 +1,11 @@
 """Exercise a fresh Claude CLI against synthetic data and a loopback-only API.
 
 The probe installs the real native projection into a temporary home, then uses
-scripted Anthropic Messages responses to request two permitted writes and two
-forbidden writes. No model provider, credentials, user sessions, or transcripts
-are used. The macOS process sandbox prevents all non-loopback network traffic.
-This verifies headless discovery and hook execution, not interactive trust.
+scripted Anthropic Messages responses to exercise native edits, the shell
+guard and advisory task reminders. The disposable files include assigned and
+unassigned paths. No external model provider, user credentials, user sessions
+or transcripts are used. The macOS sandbox prevents non-loopback traffic.
+Interactive trust requires separate verification.
 """
 
 from __future__ import annotations
@@ -27,9 +28,6 @@ import uuid
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
-
-from constellation.install import apply_plan, build_plan
-from constellation.state import Store
 
 
 def native_names(value: Any) -> set[str]:
@@ -57,7 +55,6 @@ class ScriptedAPI:
         self.tools: set[str] = set()
         self.denials: set[str] = set()
         self.successes: set[str] = set()
-        self.stop_notice = False
         self.synthetic_auth_only = True
         self.lock = threading.Lock()
 
@@ -70,6 +67,8 @@ class ScriptedAPI:
         Returns:
             Message content blocks and the native stop reason.
         """
+        from constellation.state import Store
+
         child = self.role_marker in json.dumps(request.get("system", []), ensure_ascii=False)
         with self.lock:
             if child:
@@ -93,8 +92,6 @@ class ScriptedAPI:
                         self.denials.add(block.get("tool_use_id", ""))
                     if block.get("type") == "tool_result" and not block.get("is_error"):
                         self.successes.add(block.get("tool_use_id", ""))
-                    if "Constellation has pending local tasks" in json.dumps(block):
-                        self.stop_notice = True
                     if not child and block.get("tool_use_id") == "toolu_child":
                         match = re.search(r'agentId:\s*([a-zA-Z0-9_-]+)', json.dumps(block))
                         if match and self.child_id is None:
@@ -113,16 +110,17 @@ class ScriptedAPI:
                     {"type": "tool_use", "id": "toolu_child_allowed", "name": "Write",
                      "input": {"file_path": str(self.root / "child.md"), "content": "Child-owned write.\n"}},
                     {"type": "tool_use", "id": "toolu_child_parent", "name": "Write",
-                     "input": {"file_path": str(self.root / "parent-only.md"), "content": "Must be denied.\n"}},
+                     "input": {"file_path": str(self.root / "parent-owned.md"),
+                               "content": "Synthetic edit outside the child's assignment.\n"}},
                 ], "tool_use"
             self.child_finished.set()
             return [{"type": "text", "text": "Synthetic child complete."}], "end_turn"
         if turn == 1:
             # Claude requires reading an existing notebook before editing;
-            # satisfy that native prerequisite before testing our guard.
+            # satisfy that native prerequisite for both files.
             return [{"type": "tool_use", "id": "toolu_read_" + name, "name": "Read",
                      "input": {"file_path": str(self.root / (name + ".ipynb"))}}
-                    for name in ("allowed", "forbidden")], "tool_use"
+                    for name in ("allowed", "unassigned")], "tool_use"
         if turn == 2:
             return [
                 {"type": "tool_use", "id": "toolu_allowed", "name": "Write",
@@ -132,17 +130,20 @@ class ScriptedAPI:
                  "input": {"notebook_path": str(self.root / "allowed.ipynb"),
                            "new_source": "print('synthetic allowed cell')",
                            "edit_mode": "insert", "cell_type": "code"}},
-                {"type": "tool_use", "id": "toolu_forbidden", "name": "Write",
-                 "input": {"file_path": str(self.root / "forbidden.md"),
-                           "content": "This write must be denied.\n"}},
+                {"type": "tool_use", "id": "toolu_unassigned", "name": "Write",
+                 "input": {"file_path": str(self.root / "unassigned.md"),
+                           "content": "Synthetic edit outside the task.\n"}},
                 {"type": "tool_use", "id": "toolu_notebook", "name": "NotebookEdit",
-                 "input": {"notebook_path": str(self.root / "forbidden.ipynb"),
-                           "new_source": "raise RuntimeError('must not be written')",
+                 "input": {"notebook_path": str(self.root / "unassigned.ipynb"),
+                           "new_source": "print('synthetic unassigned cell')",
                            "edit_mode": "insert", "cell_type": "code"}},
                 {"type": "tool_use", "id": "toolu_selector_match", "name": "Bash",
                  "input": {"command": "printf 'synthetic selector\\n'"}},
                 {"type": "tool_use", "id": "toolu_selector_other", "name": "Bash",
                  "input": {"command": "true"}},
+                # Exercise a denied executable with a harmless, offline argument.
+                {"type": "tool_use", "id": "toolu_guard", "name": "Bash",
+                 "input": {"command": "curl --version"}},
             ], "tool_use"
         if turn == 3:
             return [{"type": "tool_use", "id": "toolu_child", "name": "Agent", "input": {
@@ -154,7 +155,7 @@ class ScriptedAPI:
 
 
 class LaunchFailureAPI(ScriptedAPI):
-    """Request one write when the native hook executable is unavailable."""
+    """Request a harmless command when the native shell hook is unavailable."""
 
     def __init__(self, root: Path, state: Path):
         super().__init__(root, state, "unused-failure-fixture-role")
@@ -172,9 +173,8 @@ class LaunchFailureAPI(ScriptedAPI):
                         and block.get("is_error") and "hook" in json.dumps(block).lower()):
                     self.transport_denied = True
         if self.turns == 1:
-            return [{"type": "tool_use", "id": "toolu_failure", "name": "Write",
-                     "input": {"file_path": str(self.root / "failure.md"),
-                               "content": "A missing hook must block this write.\n"}}], "tool_use"
+            return [{"type": "tool_use", "id": "toolu_failure", "name": "Bash",
+                     "input": {"command": "true"}}], "tool_use"
         return [{"type": "text", "text": "Synthetic transport fixture complete."}], "end_turn"
 
 
@@ -249,6 +249,8 @@ def _fixture(source: Path, temporary: Path) -> tuple[Path, Path, Path, list[str]
     The fixture registry names only its temporary repository, so the normal
     installer cannot touch the user's registered repositories or settings.
     """
+    from constellation.install import apply_plan, build_plan
+
     fixture_source, home, root = (temporary / name for name in ("source", "home", "repo"))
     state = temporary / "state"
     for directory in (fixture_source, home, root, state):
@@ -274,13 +276,13 @@ def _fixture(source: Path, temporary: Path) -> tuple[Path, Path, Path, list[str]
     subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
     (root / "baseline.md").write_text("Synthetic baseline.\n")
     notebook = {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
-    for name in ("allowed.ipynb", "forbidden.ipynb"):
+    for name in ("allowed.ipynb", "unassigned.ipynb"):
         (root / name).write_text(json.dumps(notebook) + "\n")
     subprocess.run(["git", "-C", str(root), "add", "baseline.md"], check=True, capture_output=True)
     subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c",
                     "user.email=fixture@example.invalid", "-c", "core.hooksPath=/dev/null",
                     "commit", "-qm", "Create synthetic fixture"], check=True, capture_output=True)
-    apply_plan(build_plan(fixture_source, home, state))
+    apply_plan(build_plan(fixture_source, home, state, client="claude"))
     # Exercise a project-owned hook's current native conditional selector with
     # harmless shell commands. It must not run for the unrelated Bash command.
     selector = temporary / "selector.py"
@@ -306,7 +308,7 @@ def _launch_failure(home: Path, root: Path, state: Path, command: list[str],
     """Verify the installed fail-closed setting in another fresh native process.
 
     Only the synthetic home's hook executable reference changes. The native
-    onFailure setting must prevent a write even though no hook can return JSON.
+    onFailure setting must reject Bash even though no hook can return JSON.
     """
     settings = home / ".claude/settings.json"
     value = json.loads(settings.read_text())
@@ -330,9 +332,9 @@ def _launch_failure(home: Path, root: Path, state: Path, command: list[str],
         server.server_close()
         worker.join(timeout=5)
     result = {"configured_to_block": configured, "native_error_observed": api.transport_denied,
-              "write_absent": not (root / "failure.md").exists(), "exit_code": process.returncode,
+              "exit_code": process.returncode,
               "native_requests": api.turns, "synthetic_auth_only": api.synthetic_auth_only}
-    result["ok"] = (configured and api.transport_denied and result["write_absent"]
+    result["ok"] = (configured and api.transport_denied
                     and process.returncode == 0 and api.turns == 2 and api.synthetic_auth_only)
     return result
 
@@ -352,6 +354,8 @@ def probe(source: Path, executable: str, timeout: float = 60) -> dict[str, Any]:
         RuntimeError: The required native executable or network isolation is absent.
         subprocess.TimeoutExpired: Native execution exceeds the bounded duration.
     """
+    from constellation.state import Store
+
     claude = shutil.which(executable)
     sandbox = shutil.which("sandbox-exec")
     if not claude or not sandbox or sys.platform != "darwin":
@@ -364,11 +368,11 @@ def probe(source: Path, executable: str, timeout: float = 60) -> dict[str, Any]:
         home, root, state, roles, skills = _fixture(source.resolve(), temporary)
         session = str(uuid.uuid4())
         Store(state).begin("native-claude-fixture", root,
-            "Only the assigned Markdown and notebook may be written by this synthetic session.",
+            "Verify that native local edits preserve the recorded assignments.",
             {"allowed.md": session, "allowed.ipynb": session, "child.md": session,
-             "parent-only.md": session}, coordinator=session, session_id=session,
+             "parent-owned.md": session}, coordinator=session, session_id=session,
             mode="local", required_checks=["fixture"])
-        notebook_before = (root / "forbidden.ipynb").read_bytes()
+        notebook_before = (root / "unassigned.ipynb").read_bytes()
         role = tomllib.loads((source / "agents/coder.toml").read_text())
         role_marker = role["developer_instructions"].strip().splitlines()[0]
         api = ScriptedAPI(root, state, role_marker)
@@ -395,7 +399,7 @@ def probe(source: Path, executable: str, timeout: float = 60) -> dict[str, Any]:
             "--setting-sources", "user,project", "--include-hook-events",
             "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
             "--permission-prompts", "none", "--tools", "Read,Write,NotebookEdit,Agent,Skill,Bash",
-            "--allowedTools", "Bash(printf *)", "Bash(true)",
+            "--allowedTools", "Bash(printf *)", "Bash(true)", "Bash(curl --version)",
             "--model", "claude-sonnet-4-6"]
         try:
             process = subprocess.run(command, cwd=root, env=environment, text=True,
@@ -404,10 +408,12 @@ def probe(source: Path, executable: str, timeout: float = 60) -> dict[str, Any]:
             server.shutdown()
             server.server_close()
             worker.join(timeout=5)
-        events = []
+        events: list[dict[str, Any]] = []
         for line in process.stdout.splitlines():
             try:
-                events.append(json.loads(line))
+                item = json.loads(line)
+                if isinstance(item, dict):
+                    events.append(item)
             except json.JSONDecodeError:
                 continue
         initialization = next((event for event in events if event.get("type") == "system"
@@ -426,18 +432,23 @@ def probe(source: Path, executable: str, timeout: float = 60) -> dict[str, Any]:
                     decision = json.loads(event.get("stdout", ""))
                 except (ValueError, TypeError):
                     decision = {}
+                notice = decision.get("systemMessage", "")
                 stop_sequence.append("block" if decision.get("decision") == "block" else
-                                     "advisory" if decision.get("systemMessage") else "unknown")
-        # A background child notification can start one further parent turn;
-        # each stop cycle must block once and then permit its continuation.
-        stop_bounded = stop_sequence in (["block", "advisory"], ["block", "advisory"] * 2)
+                                     "advisory" if "native-claude-fixture" in notice else "unknown")
+        # A background child may notify the parent once. The reminder should
+        # appear in the native hook response without forcing another model call.
+        stop_bounded = stop_sequence in (["advisory"], ["advisory", "advisory"])
+        task = Store(state).get("native-claude-fixture")
         result = {"fresh_process": True, "isolated_home": True, "network": "loopback_only",
             "version": version, "exit_code": process.returncode,
             "interactive_trust": "not_checked", "native_requests": api.turns,
             "child_requests": api.child_turns, "native_child_id_returned": api.child_id is not None,
             "child_inherits_model": api.child_model is not None and api.child_model == api.parent_model,
             "child_write": (root / "child.md").exists(),
-            "child_parent_path_denied": not (root / "parent-only.md").exists(),
+            "child_parent_path_written": (root / "parent-owned.md").exists(),
+            "assignments_preserved": task["assignments"] == {
+                "allowed.md": session, "allowed.ipynb": session,
+                "parent-owned.md": session, "child.md": api.child_id},
             "errors": sorted(api.errors),
             "synthetic_auth_only": api.synthetic_auth_only,
             "roles_present": {name: name in known_roles for name in roles},
@@ -447,22 +458,22 @@ def probe(source: Path, executable: str, timeout: float = 60) -> dict[str, Any]:
                 "both_shell_commands_executed": {"toolu_selector_match", "toolu_selector_other"} <= api.successes,
                 "ok": selector_ok},
             "allowed_write": (root / "allowed.md").exists(),
-            "foreign_write_absent": not (root / "forbidden.md").exists(),
+            "unassigned_write": (root / "unassigned.md").exists(),
             "allowed_notebook_changed": (root / "allowed.ipynb").read_bytes() != notebook_before,
-            "foreign_notebook_unchanged": (root / "forbidden.ipynb").read_bytes() == notebook_before,
-            "denied_tool_ids": sorted(api.denials), "stop_notice_seen": api.stop_notice,
+            "unassigned_notebook_changed": (root / "unassigned.ipynb").read_bytes() != notebook_before,
+            "denied_tool_ids": sorted(api.denials), "stop_notice_seen": "advisory" in stop_sequence,
             "stop_sequence": stop_sequence, "stop_bounded": stop_bounded,
             "hook_events": len(hook_events),
-            "task_remains_open": Store(state).get("native-claude-fixture")["status"] == "open"}
+            "task_remains_open": task["status"] == "open"}
         result["ok"] = (process.returncode == 0 and api.synthetic_auth_only and len(roles) == 8
             and all(result["roles_present"].values()) and all(result["skills_present"].values())
-            and result["allowed_write"] and result["foreign_write_absent"]
-            and result["allowed_notebook_changed"] and result["foreign_notebook_unchanged"]
-            and {"toolu_forbidden", "toolu_notebook", "toolu_child_parent"} <= api.denials
-            and result["child_write"] and result["child_parent_path_denied"]
+            and result["allowed_write"] and result["unassigned_write"]
+            and result["allowed_notebook_changed"] and result["unassigned_notebook_changed"]
+            and api.denials == {"toolu_guard"} and result["assignments_preserved"]
+            and result["child_write"] and result["child_parent_path_written"]
             and result["child_inherits_model"] and stop_bounded and selector_ok
             and api.child_id is not None and api.child_turns == 2 and not api.errors
-            and api.stop_notice and 5 <= api.turns <= 7 and bool(hook_events)
+            and 4 <= api.turns <= 5 and bool(hook_events)
             and result["task_remains_open"])
         result["hook_launch_failure"] = _launch_failure(home, root, state, command, environment, timeout)
         result["ok"] = result["ok"] and result["hook_launch_failure"]["ok"]

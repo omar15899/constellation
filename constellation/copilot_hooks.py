@@ -72,18 +72,6 @@ def pre_tool(payload: Mapping[str, Any], store: Store | None = None) -> dict[str
     return _deny(reason) if reason else {}
 
 
-def _pending(payload: Mapping[str, Any], store: Store | None) -> list[dict[str, Any]]:
-    """Select only tasks associated with the supplied native session and actor."""
-    native = _identity(payload)
-    session, actor = native['session_id'], native['agent_id']
-    return [task for task in hooks._active(store)
-            if hooks._participates(task, session, hooks._actor(task, session, actor))]
-
-
-def _task_names(tasks: list[dict[str, Any]]) -> str:
-    return ', '.join(task['id'] for task in tasks[:8])
-
-
 def start_context(payload: Mapping[str, Any], *, subagent: bool = False,
                   store: Store | None = None) -> dict[str, str]:
     """Give the coordinator its review workflow and each worker its handoff.
@@ -112,20 +100,19 @@ def start_context(payload: Mapping[str, Any], *, subagent: bool = False,
         context += ' ' + hooks.COORDINATOR_REVIEW_GUIDANCE
 
     try:
-        tasks = _pending(payload, store)
-    except (ValueError, OSError, KeyError, TypeError):
+        tasks = hooks.pending_task_ids(_identity(payload), store)
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError):
         return {'additionalContext': context + ' Pending task information is unavailable.'}
     if tasks:
-        context += ' Resume associated local tasks: ' + _task_names(tasks) + '.'
+        context += ' Resume associated local tasks: ' + ', '.join(tasks) + '.'
     return {'additionalContext': context}
 
 
 def agent_stop(payload: Mapping[str, Any], store: Store | None = None) -> dict[str, Any]:
-    """Reuse the shared one-continuation reminder without certifying completion."""
-    normalized = {**_identity(payload), 'stop_hook_active': payload.get('stop_hook_active') is True}
-    result = hooks.stop(normalized, store)
-    if result.get('decision') == 'block':
-        return {'decision': 'block', 'reason': result['reason']}
+    """Report pending work on stderr without requesting a continuation."""
+    result = hooks.stop(_identity(payload), store)
+    if result.get('systemMessage'):
+        print(result['systemMessage'], file=sys.stderr)
     return {}
 
 
@@ -138,11 +125,11 @@ def subagent_stop(payload: Mapping[str, Any], store: Store | None = None) -> dic
     """
     if not isinstance(payload.get('agentId'), str) or not payload['agentId']:
         return {}
-    tasks = _pending(payload, store)
+    tasks = hooks.pending_task_ids(_identity(payload), store)
     response = payload.get('response')
     if not tasks or not isinstance(response, str):
         return {}
-    status = ('Constellation handoff: ' + _task_names(tasks) + ' remains open. '
+    status = ('Constellation handoff: ' + ', '.join(tasks) + ' remains open. '
               'This response is not approval. The coordinator must integrate the candidate, '
               'record permitted checks and obtain independent review before completion.')
     return {'modifiedResponse': status + '\n\n' + response}
@@ -168,7 +155,7 @@ def main(event: str, stdin: TextIO | None = None) -> int:
             result = agent_stop(payload)
         else:
             result = subagent_stop(payload)
-    except (ValueError, OSError, KeyError, TypeError):
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError):
         if event == 'preToolUse':
             result = _deny('Malformed native hook input')
         else:
