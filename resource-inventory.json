@@ -820,7 +820,7 @@
       "source": null,
       "destination": "resources/vault.py",
       "source_sha256": null,
-      "sha256": "72477f47cf9dfd6dd5e1a88a09d1dcd8b154196005be38cbd5c10a4206f939a6",
+      "sha256": "5bcc8e098385fb43a67dcba7e04368aae53e61316a4778f4a9685183e1429b6d",
       "category": "support",
       "adapted": true
     },
